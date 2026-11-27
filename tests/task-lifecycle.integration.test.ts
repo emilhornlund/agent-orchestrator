@@ -1154,6 +1154,8 @@ describe("task lifecycle through pollProject", () => {
               /Reviewed source content identity: (sha256:[0-9a-f]{64})/u,
             )?.[1];
             if (identity === undefined) throw new Error("Feedback review omitted source identity");
+            expect(options.prompt).toContain("GitHub feedback for this correction:");
+            expect(options.prompt).toContain(JSON.stringify(feedbackBody));
             const repaired = feedbackQuality !== undefined || feedbackReviewDispatches.length > 0;
             const task = new TaskExecutionStore(contextRoot, project, authorities.get(cardId)).read(
               cardId,

@@ -412,6 +412,9 @@ logs the project, card, PR, and both SHAs before retrying on the next poll. A re
 already committed work skips all OpenCode stages, including attachment-dependent prompts, and
 proceeds directly to publication.
 
+The independent reviewer receives the same actionable feedback and its original PR head, including
+any explicit scope clarifications relevant to the correction.
+
 Human feedback includes review summaries, standalone PR comments and inline discussions, including
 discussion submitted without a changes-requested verdict. It does not require a new review on the
 current head. A later decisive review by the same author supersedes that author's earlier review

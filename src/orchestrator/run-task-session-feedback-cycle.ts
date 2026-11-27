@@ -805,6 +805,7 @@ export async function runTaskSessionFeedbackCycle(
   )
     throw new Error("Reserved feedback review has no matching persisted feedback context");
   if (actionableFeedback.length === 0) return "idle";
+  const feedbackContext = { headSha: observation.headSha, items: actionableFeedback };
   cardLog.event(
     `Requested-changes remediation started (${actionableFeedback.length} actionable item(s))`,
   );
@@ -1063,6 +1064,7 @@ export async function runTaskSessionFeedbackCycle(
             validation: quality.validation,
             coverage: quality.coverage,
             previousFindings: [],
+            feedbackContext,
             ...(attachmentContext === undefined ? {} : { attachmentContext }),
             runOptions: reviewRunOptions(project, signal),
           });
@@ -1090,6 +1092,7 @@ export async function runTaskSessionFeedbackCycle(
               validation: quality.validation,
               coverage: quality.coverage,
               previousFindings,
+              feedbackContext,
               ...(attachmentContext === undefined ? {} : { attachmentContext }),
               runOptions: reviewRunOptions(project, signal),
             });
@@ -1499,6 +1502,7 @@ export async function runTaskSessionFeedbackCycle(
                   openCode,
                   validation,
                   coverage,
+                  feedbackContext,
                   ...(attachmentContext === undefined ? {} : { attachmentContext }),
                   runOptions: reviewRunOptions(project, signal),
                 });
