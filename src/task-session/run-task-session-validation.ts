@@ -9,7 +9,10 @@ import {
   CommandTimeoutError,
 } from "../process/command-runner.js";
 import type { CommandRunOptions } from "../process/command-runner.js";
-import { presentExternalDiagnostic } from "../security/bounded-diagnostic.js";
+import {
+  presentExternalDiagnostic,
+  presentFailedCommandDiagnostic,
+} from "../security/bounded-diagnostic.js";
 import { getTaskSessionSourceSnapshotIdentity } from "./source-snapshot.js";
 import type { TaskExecutionStore } from "./task-execution-store.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
@@ -127,6 +130,7 @@ function buildCommandOptions(
     signal: options.signal,
     timeoutMilliseconds: options.timeoutMilliseconds,
     captureOutput: true,
+    capturePolicy: "complete",
     ...(options.secretValues === undefined ? {} : { secretValues: options.secretValues }),
     sessionLabel: options.commandLabel ?? "Task-session repository validation",
     sessionLogPath: options.sessionLogPath ?? getSessionLogPath(options.project.id, options.cardId),
@@ -210,11 +214,13 @@ export async function runTaskSessionValidation(
   try {
     const scope = validationScopeIdentity(options);
     const result = await options.commands.run(buildCommandOptions(options, command));
-    const diagnostic = presentExternalDiagnostic(
-      [result.output, result.errorOutput].filter(Boolean).join("\n"),
-      options.secretValues,
-    );
     const passed = result.exitCode === 0;
+    const diagnostic = passed
+      ? presentExternalDiagnostic(
+          [result.output, result.errorOutput].filter(Boolean).join("\n"),
+          options.secretValues,
+        )
+      : presentFailedCommandDiagnostic(result.output, result.errorOutput, options.secretValues);
 
     const observation: TaskSessionValidationResult = {
       command,

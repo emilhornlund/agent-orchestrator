@@ -231,6 +231,27 @@ describe("runTaskSessionValidation", () => {
       );
     },
   );
+
+  it("preserves both failure tails after a verbose real command without leaking credentials", async () => {
+    const fixture = createFixture({
+      validationCommand: [
+        "node -e \"process.stdout.write('passed setup\\n'.repeat(350) + 'FAIL late browser test\\n');",
+        "process.stderr.write('test runner log\\n'.repeat(350) + 'Expected active state using sample-test-secret\\n');",
+        'process.exitCode = 1"',
+      ].join(" "),
+    });
+    fixture.commands = new CommandRunner();
+
+    const result = await runValidation(fixture, { secretValues: ["sample-test-secret"] });
+
+    expect(result).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(result.diagnostic).toContain("FAIL late browser test");
+    expect(result.diagnostic).toContain("Expected active state using [REDACTED]");
+    expect(result.diagnostic).not.toContain("sample-test-secret");
+    expect(result.diagnostic).toContain("[truncated]");
+    expect(result.diagnostic.length).toBeLessThanOrEqual(2_000);
+  });
+
   it("runs the exact configured command in the owned worktree and records evidence", async () => {
     const fixture = createFixture();
     fixture.runCommand.mockResolvedValue({
