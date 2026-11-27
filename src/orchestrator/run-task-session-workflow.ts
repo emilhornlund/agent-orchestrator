@@ -77,7 +77,7 @@ import {
 } from "../task-session/run-primary-operation.js";
 import { type TrelloCard, type TrelloClient } from "../trello/trello-client.js";
 import { NotificationPreparationError } from "../notifications/notification-outbox.js";
-import { sanitizeControlledText } from "../security/redact-secrets.js";
+import { redactSecrets, sanitizeControlledText } from "../security/redact-secrets.js";
 import { hasVerifiedWorkflowMove } from "./reconcile-workflow-mutations.js";
 import { buildTaskSessionReviewRepairPrompt } from "../opencode/build-task-session-review-repair-prompt.js";
 import {
@@ -136,6 +136,14 @@ import {
   persistQualityEvidence,
 } from "./run-task-session-feedback-cycle.js";
 import { inspectPrimaryOperationEvidence } from "../task-session/inspect-primary-operation.js";
+import {
+  findOversizedReviewLaunches,
+  isOversizedReviewRecoveryCandidate,
+} from "../task-session/oversized-review-recovery.js";
+import {
+  oversizedReviewLaunchProof,
+  oversizedReviewLaunchProofKey,
+} from "../task-session/owned-process-inventory.js";
 import { FeedbackLedgerStore } from "../task-session/feedback-ledger-store.js";
 import { canReplyToFeedback } from "../task-session/feedback-ledger.js";
 import {
@@ -264,6 +272,7 @@ const lastLoggedCiState = new Map<string, string>();
 const reportedMissingMaintenancePlans = new Set<string>();
 const reportedDeferredMaintenance = new Set<string>();
 const reportedLegacyAttentionRequired = new Set<string>();
+const oversizedReviewRecheck = new Map<string, number>();
 
 export interface RunTaskSessionWorkflowOptions {
   project: ProjectConfig & { contextRoot?: string };
@@ -1623,6 +1632,93 @@ async function runTaskSessionWorkflowAttempt(
     const run = authority?.store.read();
     const phase = getLegacyPublishedGitHubReadRecoveryPhase(run ?? null, record);
     const log = logger.child({ projectId: project.id, cardId: card.id });
+    if (authority && run && isOversizedReviewRecoveryCandidate(run, record)) {
+      if (Date.now() < (oversizedReviewRecheck.get(run.attemptId) ?? 0)) return null;
+      oversizedReviewRecheck.set(
+        run.attemptId,
+        Date.now() + Math.max(options.retryIntervalMs ?? 0, 60_000),
+      );
+      const proof = findOversizedReviewLaunches({
+        authority,
+        store: taskStore,
+        task: record,
+        worktreePath,
+      });
+      const branch = taskResources(project, card.id).branch;
+      const queueOwner = queue.getActive();
+      if (
+        !proof ||
+        card.idList !== project.trello.workingListId ||
+        run.expectedTrelloListId !== project.trello.workingListId ||
+        record.expectedBranch !== branch ||
+        queueOwner?.kind !== "implementation" ||
+        queueOwner.status !== "failed" ||
+        queueOwner.cardId !== card.id ||
+        queueOwner.operationKey !== record.operationKey
+      )
+        return null;
+      const reviewing = { ...record, phase: "review" as const };
+      assertOwnedTaskWorktreePath(project, worktreePath);
+      const snapshot = await readTaskSessionRecoverySnapshot({
+        project,
+        card,
+        record: reviewing,
+        worktreePath,
+        git,
+        github,
+        commands,
+        signal,
+      });
+      if (
+        !snapshot.worktreeExists ||
+        snapshot.worktreeBranch !== branch ||
+        snapshot.worktreeHeadSha === null ||
+        snapshot.worktreeRebaseActive ||
+        snapshot.trustedCommitSha !== null ||
+        snapshot.primarySessionAccessible !== "reachable" ||
+        readPendingCommitState(project, card.id) !== null ||
+        (await git.getMergeHead(worktreePath)) !== null ||
+        (await git.getCommitCountBetween(
+          worktreePath,
+          `origin/${project.repository.defaultBranch}`,
+          snapshot.worktreeHeadSha,
+        )) !== 0 ||
+        (await getTaskSessionSourceSnapshotIdentity(git, worktreePath)) !==
+          record.validationRepair!.evidence!.contentIdentity ||
+        // Rebuild the lower bound on the old argument from the same validated
+        // source. Reconciliation must not treat empty receipts as stop proof.
+        Buffer.byteLength(
+          redactSecrets(await git.getDiff(worktreePath), getProcessRuntime().secretValues),
+        ) <
+          128 * 1024 ||
+        (await git.getRemoteBranchSha(project.repository.path, "origin", branch, project)) !==
+          null ||
+        (await github.findPullRequestState({
+          cwd: project.repository.path,
+          repository: project.repository.github,
+          baseBranch: project.repository.defaultBranch,
+          headBranch: branch,
+          project,
+        })) !== null ||
+        signal.aborted
+      )
+        return null;
+      authority.mutate(
+        oversizedReviewLaunchProofKey,
+        proof,
+        () => ({ value: proof, result: undefined }),
+        oversizedReviewLaunchProof,
+      );
+      record = taskStore.compareAndSwap(card.id, record.revision, {
+        ...reviewing,
+        revision: record.revision + 1,
+        updatedAt: timestamp(record),
+      });
+      oversizedReviewRecheck.delete(run.attemptId);
+      log.event(
+        "Restored initial independent review after verified oversized OpenCode launch refusal",
+      );
+    }
     if (
       authority &&
       run &&
@@ -4024,7 +4120,8 @@ async function runTaskSessionWorkflowAttempt(
   if (
     strandedMutation?.kind === "implementation" &&
     strandedTask?.phase === "attention-required" &&
-    !canRecheckReviewedPublication(authority?.store.read() ?? null, strandedTask)
+    !canRecheckReviewedPublication(authority?.store.read() ?? null, strandedTask) &&
+    !isOversizedReviewRecoveryCandidate(authority?.store.read() ?? null, strandedTask)
   ) {
     const strandedRecord = strandedTask;
     if (

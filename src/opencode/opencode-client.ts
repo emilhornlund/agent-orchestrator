@@ -141,6 +141,9 @@ type OpenCodeArgumentOptions = Pick<
   | "sessionTitle"
 >;
 
+// Keep well below Linux's per-argument limit (128 KiB on 4 KiB pages).
+const maxInlinePromptBytes = 96 * 1024;
+
 export function buildOpenCodeConfigContent(readOnly = false): string {
   return JSON.stringify({
     permission: {
@@ -547,16 +550,19 @@ const defaultRunOpenCode: RunOpenCode = async ({
         reject(new OpenCodeRunAbortedError());
         return;
       }
+      const redactedPrompt = redactSecrets(prompt, secretValues);
+      const streamPrompt = Buffer.byteLength(redactedPrompt) > maxInlinePromptBytes;
       const arguments_ = buildOpenCodeArguments({
         cwd,
         ...(model === undefined ? {} : { model }),
         ...(variant === undefined ? {} : { variant }),
-        prompt: redactSecrets(prompt, secretValues),
+        prompt: redactedPrompt,
         ...(sessionId === undefined ? {} : { sessionId }),
         ...(captureSessionId === undefined ? {} : { captureSessionId }),
         ...(structuredOutput === undefined ? {} : { structuredOutput }),
         ...(sessionTitle === undefined ? {} : { sessionTitle }),
       });
+      if (streamPrompt) arguments_.pop();
       const authority = ProjectRunAuthority.currentProjectId();
       let dispatch: { command: string; args: string[] };
       try {
@@ -576,12 +582,19 @@ const defaultRunOpenCode: RunOpenCode = async ({
         execution.finish("not-dispatched");
         throw error;
       }
-      const child = spawn(dispatch.command, dispatch.args, {
-        cwd,
-        stdio: ["inherit", "pipe", "pipe", "pipe", "pipe"],
-        detached: process.platform !== "win32",
-        env: childEnvironment,
-      });
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = spawn(dispatch.command, dispatch.args, {
+          cwd,
+          stdio: [streamPrompt ? "pipe" : "inherit", "pipe", "pipe", "pipe", "pipe"],
+          detached: process.platform !== "win32",
+          env: childEnvironment,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "E2BIG") throw error;
+        execution.finish("spawn-failure", { error: "spawn E2BIG" });
+        throw new ProcessExecutionError("OpenCode", execution.executionId, "spawn-failure");
+      }
       child.once("spawn", () => {
         try {
           execution.dispatched(child.pid, "linux-pid-namespace");
@@ -605,6 +618,7 @@ const defaultRunOpenCode: RunOpenCode = async ({
       let terminationRequested = false;
       let recorderFailure: Error | undefined;
       let captureFailure: Error | undefined;
+      let promptDeliveryFailed = false;
       let payloadSpawned: boolean | undefined;
       let redactorsFlushed = false;
 
@@ -840,6 +854,8 @@ const defaultRunOpenCode: RunOpenCode = async ({
         const interrupted =
           effectiveSignal.aborted &&
           (code === 0 || ["SIGINT", "SIGTERM", "SIGKILL"].includes(signalName ?? ""));
+        if (promptDeliveryFailed && code === 0 && !interrupted && !timedOut)
+          recorderFailure ??= new ProcessEvidenceError("OpenCode closed its prompt input early");
         let capturedSessionId: string | undefined;
         let sessionCaptureError: unknown;
         if (captureSessionId === true) {
@@ -948,6 +964,13 @@ const defaultRunOpenCode: RunOpenCode = async ({
           ),
         );
       });
+
+      if (streamPrompt) {
+        child.stdin!.once("error", () => {
+          promptDeliveryFailed = true;
+        });
+        child.stdin!.end(redactedPrompt);
+      }
     })().catch(reject);
   });
 

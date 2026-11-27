@@ -13,7 +13,7 @@ import { isConclusiveOperationResolution } from "../task-session/run-record.js";
 import {
   readOwnedProcessInventory,
   processInventoryEntryStopped,
-  journalProvesGitHubProcessNeverStarted,
+  journalProvesProcessNeverStarted,
 } from "../task-session/owned-process-inventory.js";
 import { startupStopProofForExecution } from "../task-session/startup-stop-attestation.js";
 import { TaskExecutionStore as ExecutionStore } from "../task-session/task-execution-store.js";
@@ -61,7 +61,7 @@ export async function resumeRetainedExternalRecovery(options: {
       [...entries.values()].some(
         ({ file, metadata }) =>
           !processInventoryEntryStopped(metadata) &&
-          !journalProvesGitHubProcessNeverStarted(authority, metadata) &&
+          !journalProvesProcessNeverStarted(authority, metadata) &&
           !startupStopProofForExecution({ authority, task, file, metadata, adopt: false }),
       )
     )
