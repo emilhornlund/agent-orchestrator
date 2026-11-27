@@ -38,7 +38,12 @@ function setup() {
       ...metadata,
     });
   };
-  addExecution(writer, { status: "success", exitCode: 0, treeStopped: true });
+  addExecution(writer, {
+    status: "success",
+    dispatchState: "dispatched",
+    exitCode: 0,
+    treeStopped: true,
+  });
   for (const startedAt of ["2026-11-27T17:00:00.020Z", "2026-11-27T17:00:45.020Z"])
     addExecution(randomUUID(), { startedAt, status: "running", dispatchState: "dispatch-pending" });
   const task = {
@@ -109,5 +114,11 @@ describe("retained oversized read-only review launches", () => {
     const { args, rows, writer } = setup();
     delete rows.get(writer)!.treeStopped;
     expect(findOversizedReviewLaunches(args)).toBeNull();
+  });
+
+  it("accepts verified writer termination when separate process-result retention failed", () => {
+    const { args, rows, writer } = setup();
+    rows.get(writer)!.status = "evidence-failure";
+    expect(findOversizedReviewLaunches(args)).not.toBeNull();
   });
 });

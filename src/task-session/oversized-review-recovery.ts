@@ -126,8 +126,9 @@ export function findOversizedReviewLaunches(options: {
     if (
       !proof ||
       proof.cwd !== worktreePath ||
-      proof.status !== "success" ||
-      proof.treeStopped !== true
+      proof.dispatchState !== "dispatched" ||
+      proof.treeStopped !== true ||
+      !processInventoryEntryStopped(proof)
     )
       return null;
   }
