@@ -1584,6 +1584,61 @@ describe("reconcileTaskSession", () => {
     expect(result).toMatchObject({ status: "resume", phase: "validation" });
   });
 
+  it("schedules an unpublished initial review recovery from the canonical attention checkpoint", () => {
+    const f = fixture("attention-required");
+    const initial = f.store.read("card")!;
+    const task = {
+      ...initial,
+      lastEvent: {
+        id: "operation:resume-failed:0",
+        type: "attention-required",
+        occurredAt: initial.updatedAt,
+        operationKey: "operation",
+      },
+      reviewRepair: { cycleId: "operation", status: "active", maxAttempts: 1 },
+      validationRepair: {
+        cycleId: "operation",
+        status: "passed",
+        maxAttempts: 1,
+        evidence: {
+          command: "yarn validate",
+          startedAt: initial.createdAt,
+          completedAt: initial.updatedAt,
+          exitCode: 0,
+          status: "passed",
+          diagnostic: "tests passed",
+          contentIdentity: `sha256:${"a".repeat(64)}`,
+        },
+      },
+      primaryOperations: {
+        "operation:implementation": {
+          id: "operation:implementation",
+          activity: "implementation",
+          executions: 1,
+          status: "completed",
+          updatedAt: initial.updatedAt,
+          lastSessionId: "session",
+          result: { exitCode: 0, output: "completed", errorOutput: "", sessionId: "session" },
+        },
+      },
+    };
+    const run = {
+      lifecycle: "waiting",
+      checkpoint: "review",
+      taskKind: "implementation",
+      publicationState: "none",
+      cardId: "card",
+      projectId: "project",
+      operation: { id: "operation", kind: "attention-required" },
+      wait: { reason: "task-attention-required" },
+      sessions: { primary: "session" },
+      pendingOperations: [],
+      compatibility: { "task-execution-card": task },
+    } as unknown as RunRecord;
+    expect(hasDueTaskSessionRecoveryWait(run)).toBe(true);
+    expect(hasDueTaskSessionRecoveryWait({ ...run, checkpoint: "implementation" })).toBe(false);
+  });
+
   it("lets the worker reconcile an unpublished pending terminal failure instead of abandoning its Working card", () => {
     const f = fixture("attention-required");
     const task = {

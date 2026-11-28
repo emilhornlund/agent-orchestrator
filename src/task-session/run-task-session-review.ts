@@ -15,6 +15,7 @@ import {
 import { ProcessExecutionError } from "../process/process-runtime.js";
 import {
   buildTaskSessionReviewPrompt,
+  type BuildTaskSessionReviewPromptInput,
   type TaskSessionReviewDiff,
 } from "../opencode/build-task-session-review-prompt.js";
 import type { TaskSessionValidationResult } from "./run-task-session-validation.js";
@@ -82,6 +83,7 @@ export interface RunTaskSessionReviewOptions {
     NonNullable<TaskExecutionRecord["reviewRepair"]>["findings"]
   >[number][];
   attachmentContext?: CardAttachmentPromptContext;
+  feedbackContext?: BuildTaskSessionReviewPromptInput["feedbackContext"];
   runOptions: Omit<
     OpenCodeRunOptions,
     "cwd" | "prompt" | "sessionId" | "captureSessionId" | "readOnly"
@@ -186,6 +188,7 @@ export async function runTaskSessionReview(
     coverage,
     previousFindings,
     attachmentContext,
+    feedbackContext,
     runOptions,
   } = options;
 
@@ -287,6 +290,7 @@ export async function runTaskSessionReview(
           priorRequirementDispositions: record.reviewRepair.requirementDispositions,
         }),
     ...(attachmentContext === undefined ? {} : { attachmentContext }),
+    ...(feedbackContext === undefined ? {} : { feedbackContext }),
   });
 
   if (record.phase === "validation") {

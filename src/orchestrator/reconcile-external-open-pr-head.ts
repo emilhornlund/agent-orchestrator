@@ -18,7 +18,7 @@ import {
   recordTerminalPrFence,
 } from "../task-session/terminal-pr-fence.js";
 import {
-  journalProvesGitHubProcessNeverStarted,
+  journalProvesProcessNeverStarted,
   processInventoryEntryStopped,
   readOwnedProcessInventory,
 } from "../task-session/owned-process-inventory.js";
@@ -209,7 +209,7 @@ export async function reconcileExternalOpenPrHead(options: {
     [...executions.values()].some(
       ({ file, metadata }) =>
         !processInventoryEntryStopped(metadata) &&
-        !journalProvesGitHubProcessNeverStarted(authority, metadata) &&
+        !journalProvesProcessNeverStarted(authority, metadata) &&
         !startupStopProofForExecution({ authority, task: task!, file, metadata, adopt: false }),
     )
   )

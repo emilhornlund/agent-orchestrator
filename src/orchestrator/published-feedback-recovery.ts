@@ -25,7 +25,7 @@ import { parseTaskMutationBlock } from "./task-mutation-block-store.js";
 import {
   readOwnedProcessInventory,
   processInventoryEntryStopped,
-  journalProvesGitHubProcessNeverStarted,
+  journalProvesProcessNeverStarted,
 } from "../task-session/owned-process-inventory.js";
 
 export const publishedRecoveryWaitKey = "legacy-published-feedback-recovery-v1";
@@ -123,7 +123,7 @@ export async function inspectPublishedFeedbackRecovery(options: {
   for (const { file, metadata } of executions.values()) {
     if (
       !processInventoryEntryStopped(metadata) &&
-      !journalProvesGitHubProcessNeverStarted(authority, metadata) &&
+      !journalProvesProcessNeverStarted(authority, metadata) &&
       !startupStopProofForExecution({
         adopt: false,
         authority,

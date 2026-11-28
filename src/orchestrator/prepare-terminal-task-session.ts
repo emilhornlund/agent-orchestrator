@@ -23,7 +23,7 @@ import { isConclusiveOperationResolution } from "../task-session/run-record.js";
 import { startupStopProofForExecution } from "../task-session/startup-stop-attestation.js";
 import {
   readOwnedProcessInventory,
-  journalProvesGitHubProcessNeverStarted,
+  journalProvesProcessNeverStarted,
 } from "../task-session/owned-process-inventory.js";
 
 const reportedTerminalWaits = new Map<string, string>();
@@ -283,7 +283,7 @@ export async function prepareTerminalTaskSession(options: {
       return waiting("Owned process evidence is malformed or inaccessible");
     }
     for (const { file, metadata: value } of inventory.values()) {
-      if (!stopped(value) && !journalProvesGitHubProcessNeverStarted(authority, value)) {
+      if (!stopped(value) && !journalProvesProcessNeverStarted(authority, value)) {
         const attestation = startupStopProofForExecution({
           authority,
           task,
