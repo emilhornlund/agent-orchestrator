@@ -17,6 +17,10 @@ import {
   type MaintainOutdatedPrOptions,
 } from "../src/orchestrator/maintain-outdated-pr.js";
 import { GitClient } from "../src/git/git-client.js";
+import {
+  readTrustedCommitState,
+  writeTrustedCommitState,
+} from "../src/orchestrator/trusted-commit-state.js";
 import { createIsolatedGitFixture } from "./support/isolated-git-fixture.js";
 
 let root: string | undefined;
@@ -94,6 +98,15 @@ async function publishedTask(conflict = false) {
     revision: 1,
     createdAt: "2026-11-01T10:00:00.000Z",
     updatedAt: "2026-11-01T10:00:00.000Z",
+  });
+  writeTrustedCommitState(project, "card", {
+    version: 1,
+    kind: "trusted-commit",
+    projectId: project.id,
+    cardId: "card",
+    taskBranch: "agent/card",
+    defaultBranch: "main",
+    commitSha: published,
   });
   const client = new GitClient(async (cwd, args) => git(cwd, ...args));
   let terminal: "OPEN" | "CLOSED" = "OPEN";
@@ -188,6 +201,37 @@ async function publishedTask(conflict = false) {
 }
 
 describe("additive published PR maintenance", () => {
+  it("publishes on fresh behind evidence after a superseded, never-started descriptor survived restart", async () => {
+    const f = await publishedTask();
+    const oldId = `pr-maintenance:card:${f.published}`;
+    f.options.mutationQueue.enqueue({
+      projectId: f.options.project.id,
+      cardId: "card",
+      kind: "pr-maintenance",
+      eventId: oldId,
+      operationKey: oldId,
+      enqueuedAt: f.options.task.createdAt,
+    });
+    f.options.mutationQueue.retireSupersededObservation(oldId);
+    const queue = new TaskMutationQueue(f.state, f.options.project);
+    const options = { ...f.options, mutationQueue: queue };
+    expect(await maintainOutdatedPr({ ...options, eligible: false })).toBe("deferred");
+    expect(f.github.updatePullRequestDescriptionStatus).not.toHaveBeenCalled();
+
+    expect(await maintainOutdatedPr(options)).toBe("completed");
+    expect(git(f.worktree, "show", "-s", "--format=%P", "HEAD")).toBe(`${f.published} ${f.base}`);
+    expect(readTrustedCommitState(options.project, "card")?.commitSha).toBe(
+      f.options.taskStore.read("card")?.pullRequest?.headSha,
+    );
+    expect(queue.get(oldId)).toMatchObject({
+      status: "retired",
+      retirementReason: "superseded-observation",
+    });
+    expect(queue.list().filter((entry) => entry.status === "completed")).toHaveLength(1);
+    expect(await maintainOutdatedPr(options)).toBe("deferred");
+    expect(f.options.maintenanceStore.inspect()).toHaveLength(1);
+  });
+
   it.each(["validation", "review", "unavailable", "unconfigured"] as const)(
     "publishes additive maintenance despite %s advisory results with truthful draft evidence",
     async (kind) => {

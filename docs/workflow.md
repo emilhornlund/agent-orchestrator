@@ -507,6 +507,11 @@ review are advisory, and safe available changes publish to the same draft PR wit
 diagnostics and pending CI disclosed. Dirty excluded output and unshipped commits are preserved;
 unrelated staged output or unknown local-only commits are not automatically shipped.
 
+A current or inconclusive base comparison parks pending maintenance for the same PR head. Fresh
+outdated evidence can make it eligible again. When an older worker retired that never-started
+descriptor, the scheduler preserves the retirement and queues a single replacement after
+re-observing the outdated head.
+
 Rebase and legacy prepared-conflict continuation remain disabled. Existing legacy handoffs and
 maintenance records remain diagnostic artifacts; their presence or apparent local completion does
 not authorize continuation. The task branch, PR, local commits, remote refs/objects, dirty or

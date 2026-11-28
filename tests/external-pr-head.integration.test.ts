@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { reconcileExternalOpenPrHead } from "../src/orchestrator/reconcile-external-open-pr-head.js";
+import { reconcileInterruptedPrMaintenance } from "../src/orchestrator/maintain-outdated-pr.js";
 import { pollProject } from "../src/orchestrator/poll-project.js";
 import { hasDueTaskSessionRecoveryWait } from "../src/orchestrator/run-orchestrator.js";
 import { OpenCodeClient } from "../src/opencode/opencode-client.js";
@@ -17,7 +18,10 @@ import { TaskMutationQueue } from "../src/task-session/task-mutation-queue.js";
 import { TaskExecutionStore } from "../src/task-session/task-execution-store.js";
 import { transitionTaskExecutionRecord } from "../src/task-session/task-execution-transition.js";
 import { FeedbackLedgerStore } from "../src/task-session/feedback-ledger-store.js";
-import { PrMaintenanceStore } from "../src/task-session/pr-maintenance-store.js";
+import {
+  parsePrMaintenanceStore,
+  PrMaintenanceStore,
+} from "../src/task-session/pr-maintenance-store.js";
 import {
   createPublicationFixture,
   reopenPublicationFixture,
@@ -190,6 +194,108 @@ function fixture() {
   const localHead = () => git(worktreePath, "rev-parse", "HEAD");
   return { ...f, o, options, reconcile, advance, localHead, published, restart, branch };
 }
+
+it("recovers an already-published additive merge whose legacy trusted head was left behind", async () => {
+  const f = fixture();
+  const target = f.advance("merge");
+  const git = (...args: string[]) => f.isolated.git(f.worktreePath, ...args);
+  git("fetch", path.join(root, "remote.git"), f.branch);
+  git("merge", "--ff-only", "FETCH_HEAD");
+  const parents = git("show", "-s", "--format=%P", target).split(" ");
+  await f.authority.run(async () => {
+    const task = f.o.taskStore.read("card")!;
+    const now = new Date(Date.parse(task.updatedAt) + 1).toISOString();
+    const event = {
+      projectId: f.project.id,
+      cardId: "card",
+      operationKey: task.operationKey,
+      occurredAt: now,
+    };
+    const reviewed = f.o.taskStore.compareAndSwap("card", task.revision, {
+      ...transitionTaskExecutionRecord(task, {
+        ...event,
+        type: "human-feedback-pending",
+        eventId: "review-before-maintenance",
+      }),
+      pullRequest: { ...task.pullRequest!, headSha: target },
+      reviewObservation: undefined,
+      ciObservationWindow: undefined,
+    });
+    f.o.taskStore.compareAndSwap("card", reviewed.revision, {
+      ...transitionTaskExecutionRecord(reviewed, {
+        ...event,
+        occurredAt: new Date(Date.parse(now) + 1).toISOString(),
+        type: "attention-required",
+        eventId: "legacy-maintenance-trusted-mismatch",
+      }),
+      recoveryAttentionReason: "Worktree HEAD does not match the persisted trusted commit",
+    });
+    const maintenance = {
+      version: 1,
+      projectId: f.project.id,
+      revision: 1,
+      operations: [
+        {
+          version: 1,
+          strategy: "merge",
+          projectId: f.project.id,
+          cardId: "card",
+          operationId: "retained-maintenance",
+          expectedRemoteHead: f.published,
+          targetBaseHead: parents[1],
+          pullRequest: { number: task.pullRequest!.number, url: task.pullRequest!.url },
+          status: "completed",
+          createdAt: now,
+          updatedAt: now,
+          localPreparation: {
+            status: "prepared",
+            originalHead: f.published,
+            resultingHead: target,
+            mergeTree: git("show", "-s", "--format=%T", target),
+            updatedAt: now,
+          },
+          publication: { status: "verified", resultingHead: target, updatedAt: now },
+        },
+      ],
+    };
+    f.authority.mutate(
+      `maintenance-${f.project.id}`,
+      maintenance,
+      () => ({ value: maintenance, result: undefined }),
+      (value) => parsePrMaintenanceStore(value, f.project.id),
+    );
+    expect(hasDueTaskSessionRecoveryWait(f.authority.store.read())).toBe(true);
+    expect(readTrustedCommitState(f.project, "card")?.commitSha).toBe(f.published);
+
+    const options = { ...f.o, mutationQueue: f.o.queue };
+    await reconcileInterruptedPrMaintenance({
+      ...options,
+      readCard: async () => ({ ...f.o.card, idList: "working" }),
+    });
+    expect(f.o.taskStore.read("card")?.phase).toBe("attention-required");
+    expect(readTrustedCommitState(f.project, "card")?.commitSha).toBe(f.published);
+
+    const remote = vi.spyOn(f.o.git, "getRemoteBranchSha").mockResolvedValueOnce(f.published);
+    try {
+      await reconcileInterruptedPrMaintenance({ ...options, readCard: async () => f.o.card });
+      expect(f.o.taskStore.read("card")?.phase).toBe("attention-required");
+      expect(readTrustedCommitState(f.project, "card")?.commitSha).toBe(f.published);
+    } finally {
+      remote.mockRestore();
+    }
+
+    await reconcileInterruptedPrMaintenance({ ...options, readCard: async () => f.o.card });
+    expect(f.authority.store.read()?.lifecycle).toBe("human-review");
+    expect(f.o.taskStore.read("card")).toMatchObject({
+      phase: "human-feedback",
+      pullRequest: { headSha: target },
+      primarySessionId: task.primarySessionId,
+    });
+    expect(readTrustedCommitState(f.project, "card")?.commitSha).toBe(target);
+    expect(f.o.maintenanceStore.inspect()).toEqual(maintenance.operations);
+    expect(f.o.queue.getActive()).toBeNull();
+  });
+});
 
 it.each(["fast-forward", "merge"] as const)(
   "polls an existing published task after restart and adopts a real external %s",

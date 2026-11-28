@@ -11,6 +11,7 @@ import {
 } from "./terminal-pr-fence.js";
 import { isCompletedRefinement } from "./refinement-cleanup-proof.js";
 import { isConclusiveOperationResolution } from "./run-record.js";
+import { parsePrMaintenanceStore } from "./pr-maintenance-store.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
 import type { TaskExecutionEvent } from "./task-execution-transition.js";
 import type { ProjectOwnershipLease } from "../coordination/project-ownership.js";
@@ -578,6 +579,7 @@ export class ProjectRunAuthority {
     operation: (current: unknown) => { value: unknown; result: T };
     validate: (value: unknown) => TaskExecutionRecord;
     externalHeadAdoption?: { eventId: string; trustedHead: string };
+    maintenancePublication?: { operationId: string };
     terminal?: {
       event: "merged" | "closed-unmerged" | "failed";
       evidence: NonNullable<RunRecord["terminalEvidence"]>;
@@ -710,6 +712,48 @@ export class ProjectRunAuthority {
               "External PR adoption no longer matches its publication or trusted commit intent",
             );
           companionProjection = { key, value: { ...trusted, commitSha: adoption.head } };
+        }
+        if (options.maintenancePublication) {
+          const key = ProjectRunAuthority.commitKey("trusted-commit", current.cardId);
+          const trusted = current.compatibility[key];
+          const previous = options.validate(current.compatibility[options.key]);
+          const maintenance = parsePrMaintenanceStore(
+            current.compatibility[`maintenance-${current.projectId}`],
+            current.projectId,
+          ).operations.find(
+            (operation) => operation.operationId === options.maintenancePublication!.operationId,
+          );
+          const target = maintenance?.publication?.resultingHead;
+          if (
+            companionProjection ||
+            options.terminal ||
+            current.publicationState !== "open" ||
+            !maintenance ||
+            maintenance.strategy !== "merge" ||
+            !["active", "uncertain", "completed"].includes(maintenance.status) ||
+            maintenance.publication?.status === "not-started" ||
+            maintenance.cardId !== current.cardId ||
+            !target ||
+            maintenance.localPreparation?.status !== "prepared" ||
+            maintenance.localPreparation.resultingHead !== target ||
+            maintenance.localPreparation.originalHead !== maintenance.expectedRemoteHead ||
+            previous.pullRequest?.number !== maintenance.pullRequest.number ||
+            previous.pullRequest.url !== maintenance.pullRequest.url ||
+            ![target, maintenance.expectedRemoteHead].includes(
+              previous.pullRequest.headSha ?? "",
+            ) ||
+            projection.pullRequest?.number !== maintenance.pullRequest.number ||
+            projection.pullRequest.url !== maintenance.pullRequest.url ||
+            projection.pullRequest.headSha !== target ||
+            !trusted ||
+            typeof trusted !== "object" ||
+            !("commitSha" in trusted) ||
+            trusted.commitSha !== maintenance.expectedRemoteHead
+          )
+            throw new RunStoreConflictError(
+              "Maintenance head no longer matches its retained merge and trusted commit",
+            );
+          companionProjection = { key, value: { ...trusted, commitSha: target } };
         }
         if (projection.recoveryWait && projection.phase === "attention-required")
           throw new RunStoreConflictError(
