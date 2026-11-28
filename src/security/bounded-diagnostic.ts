@@ -37,3 +37,29 @@ export function presentExternalDiagnostic(
     maximumLength,
   );
 }
+
+/** Failed quality commands often report the failing assertions after verbose setup output. */
+export function presentFailedCommandDiagnostic(
+  output: string | undefined,
+  errorOutput: string | undefined,
+  secretValues: readonly (string | undefined)[] = [],
+): string {
+  const stdout = redactSecrets(output ?? "", secretValues);
+  const stderr = redactSecrets(errorOutput ?? "", secretValues);
+  const limit = MAX_EXTERNAL_DIAGNOSTIC_LENGTH;
+
+  function tail(value: string, budget: number): string {
+    if (value.length <= budget) return value;
+    const marker = `${EXTERNAL_DIAGNOSTIC_TRUNCATION_MARKER}\n`;
+    return marker + value.slice(-(budget - marker.length));
+  }
+
+  if (stdout.length === 0) return tail(stderr, limit);
+  if (stderr.length === 0) return tail(stdout, limit);
+
+  // Reserve space for both stream tails and let a short stream lend its unused budget.
+  const combinedLimit = limit - 1;
+  const stdoutBudget = combinedLimit - Math.min(stderr.length, Math.floor(combinedLimit / 2));
+  const stderrBudget = combinedLimit - Math.min(stdout.length, stdoutBudget);
+  return `${tail(stdout, stdoutBudget)}\n${tail(stderr, stderrBudget)}`;
+}

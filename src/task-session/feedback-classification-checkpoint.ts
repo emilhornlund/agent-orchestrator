@@ -15,7 +15,7 @@ import { TaskExecutionStore } from "./task-execution-store.js";
 import {
   processInventoryEntryStopped,
   readOwnedProcessInventory,
-  journalProvesGitHubProcessNeverStarted,
+  journalProvesProcessNeverStarted,
 } from "./owned-process-inventory.js";
 import { startupStopProofForExecution } from "./startup-stop-attestation.js";
 import { sanitizeControlledText } from "../security/redact-secrets.js";
@@ -258,7 +258,7 @@ export function feedbackClassificationCheckpoint(options: {
           for (const { file, metadata } of inventory.values())
             if (
               !processInventoryEntryStopped(metadata) &&
-              !journalProvesGitHubProcessNeverStarted(authority, metadata) &&
+              !journalProvesProcessNeverStarted(authority, metadata) &&
               !startupStopProofForExecution({ authority, task, file, metadata, adopt: false })
             )
               throw new Error("A retained execution has no verified stopped outcome");

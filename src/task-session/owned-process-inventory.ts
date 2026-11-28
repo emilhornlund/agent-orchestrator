@@ -1,20 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import { z } from "zod";
 import type { TaskExecutionStore } from "./task-execution-store.js";
 import type { ProjectRunAuthority } from "./project-run-authority.js";
 
-export function journalProvesGitHubProcessNeverStarted(
+export const oversizedReviewLaunchProofKey = "legacy-oversized-review-launch-proof-v1";
+export const oversizedReviewLaunchProof = (value: unknown) =>
+  z.record(z.uuid(), z.string().regex(/^[0-9a-f]{64}$/u)).parse(value);
+export const processMetadataFingerprint = (metadata: Record<string, unknown>) =>
+  createHash("sha256").update(JSON.stringify(metadata)).digest("hex");
+
+export function journalProvesProcessNeverStarted(
   authority: ProjectRunAuthority,
   metadata: Record<string, unknown>,
 ): boolean {
   if (
     typeof metadata.executionId !== "string" ||
     typeof metadata.command !== "string" ||
-    !metadata.command.startsWith("gh ") ||
     metadata.pid !== undefined ||
     metadata.dispatchState !== "dispatch-pending"
   )
     return false;
+  if (metadata.command.startsWith("opencode run")) {
+    const proof = authority.read(oversizedReviewLaunchProofKey, oversizedReviewLaunchProof);
+    return proof?.[metadata.executionId] === processMetadataFingerprint(metadata);
+  }
+  if (!metadata.command.startsWith("gh ")) return false;
   const run = authority.store.assertCurrentLease(authority.ownerGeneration);
   return run.pendingOperations.some(
     (entry) =>

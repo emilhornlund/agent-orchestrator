@@ -721,6 +721,10 @@ attempt's `artifacts/<project>/<card>/<attempt>/process-executions/` tree. Valid
 reported by an agent are concise diagnostics with a session-log reference; the complete redacted
 stdout and stderr remain in that per-card log instead of being dumped to the service log.
 
+When a task-session validation or coverage command exits nonzero, its bounded diagnostic retains the
+end of both nonempty streams so a late test failure is visible to remediation after verbose passing
+output. The original redacted execution artifacts remain available for full details.
+
 Initial publication logs whether it reuses matching validation and coverage results from the live
 workflow or runs fresh checks. Readback events (`Initial publication initial:<step> readback`)
 include the scheduled retry time, actual resume time, and retry lag. `beforeReadbackMs` measures the

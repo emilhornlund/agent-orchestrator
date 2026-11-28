@@ -204,6 +204,14 @@ original attempt must be revalidated under its project lease before resumption.
 
 ### Reviewed implementation interrupted before its first commit
 
+An older initial independent review could fail before OpenCode started with `spawn E2BIG` when its
+diff exceeded Linux's argument limit. Large prompts now use standard input without clipping the
+diff. For the retained pre-commit review checkpoint, the worker verifies the original read-only
+launch diagnostics and process evidence, the unchanged validated source, the Working card, the
+failed queue event, the original primary session and the absence of publication effects before
+retrying review. Missing or conflicting evidence preserves the original attention fence and
+worktree. Keep the existing volumes and retain the service and task logs when deploying the update.
+
 A completed review cycle can legitimately leave meaningful implementation changes uncommitted while
 publication prepares its commit metadata and final quality observations. Failed/uncertain
 validation, negative review, and a `no-change` repair outcome still require draft PR delivery; they

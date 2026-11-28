@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,46 @@ afterEach(() => {
 });
 
 describe("OpenCode default selection executable boundary", () => {
+  it("delivers a multiline prompt larger than the Linux argument limit through containment", async () => {
+    temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-large-prompt-"));
+    const cli = path.join(temporaryRoot, "opencode");
+    fs.writeFileSync(
+      cli,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const hash = require("node:crypto").createHash("sha256");
+const args = process.argv.slice(2);
+const prompt = fs.readFileSync(0);
+console.log(JSON.stringify({ args, hash: hash.update(prompt).digest("hex") }));
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${temporaryRoot}${path.delimiter}${process.env.PATH ?? ""}`);
+    configureProcessRuntime({
+      runtimeRoot: path.join(temporaryRoot, "evidence"),
+      signal: new AbortController().signal,
+    });
+    const prompt = `Review changes\n${"+ 漢字 detail\n".repeat(14_000)}last line with a known secret\n`;
+    const expected = prompt.replace("known secret", "[REDACTED]");
+
+    const result = await new OpenCodeClient().run({
+      cwd: temporaryRoot,
+      model: "openai/test-model",
+      sessionId: "ses_original",
+      readOnly: true,
+      timeoutMilliseconds: 60_000,
+      prompt,
+      secretValues: ["known secret"],
+      signal: new AbortController().signal,
+    });
+
+    expect(result.exitCode).toBe(0);
+    const observed = JSON.parse(result.output) as { args: string[]; hash: string };
+    expect(observed.args).toContain("ses_original");
+    expect(observed.args).not.toContain(expected);
+    expect(observed.hash).toBe(createHash("sha256").update(expected).digest("hex"));
+  });
+
   it("uses OpenCode defaults, scopes default-provider credentials, and never substitutes an unavailable explicit selection", async () => {
     const tempRoot = os.tmpdir();
     temporaryRoot = fs.mkdtempSync(path.join(tempRoot, "opencode-default-"));

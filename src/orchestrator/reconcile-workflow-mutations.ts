@@ -2,7 +2,7 @@ import fs from "node:fs";
 import {
   readOwnedProcessInventory,
   processInventoryEntryStopped,
-  journalProvesGitHubProcessNeverStarted,
+  journalProvesProcessNeverStarted,
 } from "../task-session/owned-process-inventory.js";
 import { startupStopProofForExecution } from "../task-session/startup-stop-attestation.js";
 import {
@@ -167,7 +167,7 @@ export async function reconcileWorkflowMutations(options: {
           [...inventory.values()].some(
             ({ file, metadata }) =>
               !processInventoryEntryStopped(metadata) &&
-              !journalProvesGitHubProcessNeverStarted(authority, metadata) &&
+              !journalProvesProcessNeverStarted(authority, metadata) &&
               !startupStopProofForExecution({ authority, task, file, metadata, adopt: false }),
           )
         )
