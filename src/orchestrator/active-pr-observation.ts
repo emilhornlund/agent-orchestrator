@@ -328,14 +328,13 @@ async function readActivePullRequest(
         kind: "ci-repair",
         enqueuedAt: observedAt,
       });
-    if (baseRelation === "behind" || baseRelation === "diverged") {
-      const eventId = `pr-maintenance:${task.cardId}:${pr.headRefOid}`;
-      queue.enqueue({
-        projectId: project.id,
+    if (
+      project.maintenance?.enabled !== false &&
+      (baseRelation === "behind" || baseRelation === "diverged")
+    ) {
+      queue.observePrMaintenance({
         cardId: task.cardId,
-        eventId,
-        operationKey: eventId,
-        kind: "pr-maintenance",
+        headSha: pr.headRefOid!,
         enqueuedAt: observedAt,
       });
     }

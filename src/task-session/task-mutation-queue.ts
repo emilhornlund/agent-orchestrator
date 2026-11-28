@@ -316,6 +316,68 @@ export class TaskMutationQueue {
     });
   }
 
+  /** A background observation only proposes maintenance. The scheduler can park
+   * the same head until its base comparison confirms work is still due. */
+  observePrMaintenance({
+    cardId,
+    headSha,
+    enqueuedAt,
+    eligible,
+  }: {
+    cardId: string;
+    headSha: string;
+    enqueuedAt: string;
+    eligible?: boolean;
+  }): TaskMutationEvent | null {
+    const originalId = `pr-maintenance:${cardId}:${headSha}`;
+    const original = this.get(originalId);
+    const matches = (entry: TaskMutationEvent, id: string) =>
+      entry.projectId === this.projectId &&
+      entry.cardId === cardId &&
+      entry.kind === "pr-maintenance" &&
+      entry.operationKey === id;
+    // An older scheduler could retire a never-started descriptor on a stale
+    // same-head comparison. Preserve that receipt; use one stable successor.
+    const reobserved =
+      original?.status === "retired" &&
+      original.retirementReason === "superseded-observation" &&
+      original.ownerToken === undefined &&
+      original.ownerPid === undefined &&
+      matches(original, originalId);
+    const eventId = reobserved ? `${originalId}:reobserved` : originalId;
+    const current = reobserved ? this.get(eventId) : original;
+    if (!current) {
+      if (eligible === false) return null;
+      return this.enqueue({
+        projectId: this.projectId,
+        cardId,
+        eventId,
+        operationKey: eventId,
+        kind: "pr-maintenance",
+        enqueuedAt,
+        ...(eligible === true ? {} : { dispatchReady: false }),
+      });
+    }
+    if (!matches(current, eventId))
+      throw new TaskMutationQueueConflictError(`Mutation event ID was reused: ${eventId}`);
+    if (
+      eligible === undefined ||
+      current.status !== "queued" ||
+      (current.dispatchReady !== false) === eligible
+    )
+      return current;
+    return this.update((queue) => {
+      const result = { ...current, dispatchReady: eligible ? undefined : false };
+      return {
+        queue: {
+          ...queue,
+          events: queue.events.map((entry) => (entry.eventId === eventId ? result : entry)),
+        },
+        result,
+      };
+    });
+  }
+
   /** A stopped CI observation may wait without occupying the writer or blocking maintenance. */
   setQueuedCiEligibility(eventId: string, eligible: boolean): void {
     this.update((queue) => {

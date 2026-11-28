@@ -424,16 +424,14 @@ export async function maintainOutdatedPr(
       "An existing rebase prevents additive maintenance; legacy state is not rewritten or discarded.",
     );
   let operation = existing;
-  const eventId = `pr-maintenance:${card.id}:${existing?.expectedRemoteHead ?? expected}`;
-  queue.enqueue({
-    projectId: project.id,
+  const queued = queue.observePrMaintenance({
     cardId: card.id,
-    eventId,
-    operationKey: eventId,
-    kind: "pr-maintenance",
+    headSha: existing?.expectedRemoteHead ?? expected,
     enqueuedAt: options.task.updatedAt,
+    eligible: true,
   });
-  if (!queue.claimForRecovery(eventId)) return "deferred";
+  if (!queued || !queue.claimForRecovery(queued.eventId)) return "deferred";
+  const eventId = queued.eventId;
   try {
     if (
       !(await observeOpen(options, [

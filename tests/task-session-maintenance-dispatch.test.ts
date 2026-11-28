@@ -486,6 +486,27 @@ describe("opt-in maintenance in the production Human Review polling path", () =>
     expect(maintainOutdatedPr).not.toHaveBeenCalled();
   });
 
+  it.each(["current", "uncertain"] as const)(
+    "parks queued maintenance for the same head during a %s comparison",
+    async (relation) => {
+      const f = await pollReview(relation);
+      const queue = new TaskMutationQueue(f.project.contextRoot, f.project);
+      const eventId = `pr-maintenance:card:${sha}`;
+      queue.enqueue({
+        projectId: f.project.id,
+        cardId: "card",
+        kind: "pr-maintenance",
+        eventId,
+        operationKey: eventId,
+        enqueuedAt: "2026-10-24T09:00:00.000Z",
+      });
+      await f.poll();
+      expect(queue.get(eventId)).toMatchObject({ status: "queued", dispatchReady: false });
+      expect(queue.claimForRecovery(eventId)).toBeNull();
+      expect(maintainOutdatedPr).not.toHaveBeenCalled();
+    },
+  );
+
   it("automatically dispatches when maintenance is omitted", async () => {
     await pollReview("diverged");
     expect(maintainOutdatedPr).toHaveBeenCalledOnce();

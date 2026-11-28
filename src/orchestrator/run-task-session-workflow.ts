@@ -2418,10 +2418,15 @@ async function runTaskSessionWorkflowAttempt(
         : null;
       const ciEventId = getCiRepairEventId(record, observation.headSha);
       const ciEligible = ciRepairEligibleForExternalHead(record, observation.ciEvaluation);
-      const maintenanceEventId = `pr-maintenance:${card.id}:${observation.headSha}`;
       const maintenanceNeeded =
         project.maintenance?.enabled !== false &&
         ["behind", "diverged"].includes(observation.baseRelation);
+      const maintenanceEvent = queue.observePrMaintenance({
+        cardId: card.id,
+        headSha: observation.headSha,
+        enqueuedAt: record.updatedAt,
+        eligible: maintenanceNeeded,
+      });
       for (const queued of queue.list()) {
         if (queued.cardId !== card.id || queued.status !== "queued") continue;
         if (queued.kind === "ci-repair" && queued.eventId === ciEventId)
@@ -2439,8 +2444,7 @@ async function runTaskSessionWorkflowAttempt(
             queued.eventId !== selectedFeedbackId &&
             queued.eventId !== replyEventId) ||
           (queued.kind === "ci-repair" && queued.eventId !== ciEventId) ||
-          (queued.kind === "pr-maintenance" &&
-            (!maintenanceNeeded || queued.eventId !== maintenanceEventId))
+          (queued.kind === "pr-maintenance" && queued.eventId !== maintenanceEvent?.eventId)
         )
           queue.retireSupersededObservation(queued.eventId);
       }
@@ -2455,15 +2459,6 @@ async function runTaskSessionWorkflowAttempt(
           eventId: ciEventId,
           operationKey: `${record.operationKey}:ci:${observation.headSha}`,
           kind: "ci-repair",
-          enqueuedAt: record.updatedAt,
-        });
-      if (maintenanceNeeded)
-        queue.enqueue({
-          projectId: project.id,
-          cardId: card.id,
-          eventId: maintenanceEventId,
-          operationKey: maintenanceEventId,
-          kind: "pr-maintenance",
           enqueuedAt: record.updatedAt,
         });
       if (selectedFeedbackId !== null)
