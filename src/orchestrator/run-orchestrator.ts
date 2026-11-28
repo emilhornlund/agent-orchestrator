@@ -72,6 +72,7 @@ import { diagnosticEventIdentityText } from "../security/bounded-diagnostic.js";
 import { sanitizeControlledText } from "../security/redact-secrets.js";
 import { getLegacyPublishedGitHubReadRecoveryPhase } from "../task-session/reconcile-task-session.js";
 import { canRecheckReviewedPublication } from "../task-session/uncommitted-publication-recovery.js";
+import { completedMaintenanceCheckpointForRecovery } from "../task-session/maintenance-publication-recovery.js";
 import { externalHeadAttentionPhase } from "./reconcile-external-open-pr-head.js";
 import { readPublishedRecoveryWait } from "./published-feedback-recovery.js";
 import { TaskMutationQueue } from "../task-session/task-mutation-queue.js";
@@ -86,6 +87,8 @@ export function hasDueTaskSessionRecoveryWait(
   const taskProjection = parseTaskExecutionRecord(projection);
   if (taskProjection.externalRecovery !== undefined) return true;
   if (canRecheckReviewedPublication(authorityRecord, taskProjection)) return true;
+  if (completedMaintenanceCheckpointForRecovery(authorityRecord, taskProjection) !== null)
+    return true;
   if (externalHeadAttentionPhase(authorityRecord, taskProjection) !== null) return true;
   const recoveryWait = taskProjection.recoveryWait;
   if (getLegacyPublishedGitHubReadRecoveryPhase(authorityRecord, taskProjection) !== null) {

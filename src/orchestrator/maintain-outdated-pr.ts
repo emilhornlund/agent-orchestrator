@@ -29,6 +29,8 @@ import type { TaskExecutionRecord } from "../task-session/task-execution-record.
 import type { TaskExecutionStore } from "../task-session/task-execution-store.js";
 import type { TaskMutationQueue } from "../task-session/task-mutation-queue.js";
 import type { CommandRunner } from "../process/command-runner.js";
+import { readTrustedCommitState, writeTrustedCommitState } from "./trusted-commit-state.js";
+import { completedMaintenanceCheckpointForRecovery } from "../task-session/maintenance-publication-recovery.js";
 
 export interface MaintainOutdatedPrOptions {
   project: ProjectConfig;
@@ -75,6 +77,48 @@ export interface MaintainOutdatedPrOptions {
 }
 
 type MaintenanceResult = "deferred" | "completed" | "blocked" | "terminal";
+
+function commitMaintenanceHead(
+  project: ProjectConfig,
+  store: TaskExecutionStore,
+  task: TaskExecutionRecord,
+  operation: PrMaintenanceOperation,
+  resumeAttention = false,
+): void {
+  const target = operation.publication?.resultingHead;
+  if (
+    !target ||
+    target !== operation.localPreparation?.resultingHead ||
+    task.pullRequest?.number !== operation.pullRequest.number ||
+    task.pullRequest.url !== operation.pullRequest.url ||
+    ![operation.expectedRemoteHead, target].includes(task.pullRequest.headSha ?? "")
+  )
+    throw new Error("Maintenance task changed before publication checkpoint");
+  const trusted = readTrustedCommitState(project, task.cardId);
+  if (!trusted || ![operation.expectedRemoteHead, target].includes(trusted.commitSha))
+    throw new Error("Maintenance publication does not extend the trusted task commit");
+  if (trusted.commitSha === target && task.pullRequest.headSha === target && !resumeAttention)
+    return;
+  const authority = ProjectRunAuthority.current(project.id);
+  if (!authority && trusted.commitSha !== target)
+    writeTrustedCommitState(project, task.cardId, { ...trusted, commitSha: target });
+  store.compareAndSwap(
+    task.cardId,
+    task.revision,
+    {
+      ...task,
+      ...(resumeAttention ? { phase: "human-feedback", recoveryAttentionReason: undefined } : {}),
+      pullRequest: { ...task.pullRequest, headSha: target },
+      reviewObservation: undefined,
+      ciObservationWindow: undefined,
+      revision: task.revision + 1,
+      updatedAt: new Date(Math.max(Date.now(), Date.parse(task.updatedAt) + 1)).toISOString(),
+    },
+    undefined,
+    undefined,
+    authority && trusted.commitSha !== target ? { operationId: operation.operationId } : undefined,
+  );
+}
 
 async function activity(
   options: MaintainOutdatedPrOptions,
@@ -752,14 +796,7 @@ export async function maintainOutdatedPr(
       task.pullRequest?.url !== operation.pullRequest.url
     )
       throw new Error("Maintenance task changed before publication checkpoint");
-    if (task.pullRequest.headSha !== resultingHead)
-      options.taskStore.compareAndSwap(card.id, task.revision, {
-        ...task,
-        pullRequest: { ...task.pullRequest, headSha: resultingHead },
-        reviewObservation: undefined,
-        revision: task.revision + 1,
-        updatedAt: new Date(Math.max(Date.now(), Date.parse(task.updatedAt) + 1)).toISOString(),
-      });
+    commitMaintenanceHead(project, options.taskStore, task, operation);
     await activity(options, null);
     store.advance(operation.operationId, "active", "completed", operation);
     queue.complete(eventId);
@@ -807,48 +844,95 @@ export function retireFailedUnpublishedPrMaintenance(_options: {
   void _options;
 }
 
-/** Keep publication intents and ambiguous effects untouched for operator reconciliation. */
-export async function reconcileInterruptedPrMaintenance(_options: {
+/** Verify the exact merge and remote readback before binding a maintenance head. */
+export async function reconcileInterruptedPrMaintenance(options: {
   project: ProjectConfig;
   taskStore: TaskExecutionStore;
   maintenanceStore: PrMaintenanceStore;
   mutationQueue: TaskMutationQueue;
   github: Pick<GitHubClient, "findPullRequestState">;
+  git: GitClient;
+  signal: AbortSignal;
+  readCard?: (cardId: string) => Promise<TrelloCard>;
 }): Promise<void> {
-  for (const operation of _options.maintenanceStore.inspect()) {
+  const { project, git, signal } = options;
+  const authority = ProjectRunAuthority.current(project.id);
+  for (const operation of options.maintenanceStore.inspect()) {
     if (
       operation.strategy !== "merge" ||
-      ["completed", "cancelled"].includes(operation.status) ||
-      operation.publication === undefined
+      operation.status === "cancelled" ||
+      operation.publication === undefined ||
+      operation.publication.status === "not-started" ||
+      operation.localPreparation?.status !== "prepared" ||
+      operation.localPreparation.resultingHead !== operation.publication.resultingHead
     )
       continue;
-    const task = _options.taskStore.read(operation.cardId);
+    const task = options.taskStore.read(operation.cardId);
     if (!task?.pullRequest || task.pullRequest.url !== operation.pullRequest.url) continue;
-    const pr = await _options.github.findPullRequestState({
-      cwd: _options.project.repository.path,
-      repository: _options.project.repository.github,
-      headBranch: taskResources(_options.project, operation.cardId).branch,
-      baseBranch: _options.project.repository.defaultBranch,
-      project: _options.project,
+    const recoverFault =
+      task.phase === "attention-required" &&
+      completedMaintenanceCheckpointForRecovery(authority?.store.read() ?? null, task)
+        ?.operationId === operation.operationId;
+    if (
+      !recoverFault &&
+      (operation.status === "completed" ||
+        task.phase === "attention-required" ||
+        task.pullRequest.headSha !== operation.expectedRemoteHead)
+    )
+      continue;
+    if (recoverFault) {
+      if (options.mutationQueue.getActive() || !options.readCard) continue;
+      const card = await options.readCard(task.cardId);
+      if (card.id !== task.cardId || card.idList !== project.trello.reviewListId) continue;
+    }
+    const resource = taskResources(project, operation.cardId);
+    const target = operation.publication.resultingHead;
+    const [owner, repo] = project.repository.github.toLowerCase().split("/");
+    if (
+      task.expectedBranch !== resource.branch ||
+      !fs.lstatSync(resource.path, { throwIfNoEntry: false })?.isDirectory() ||
+      fs.realpathSync(resource.path) !== resource.path ||
+      (await git.getCommonGitDirectory(resource.path)) !==
+        (await git.getCommonGitDirectory(project.repository.path)) ||
+      (await git.getCurrentBranch(resource.path)) !== resource.branch ||
+      (await git.getHeadSha(resource.path)) !== target ||
+      (await git.getMergeHead(resource.path)) !== null ||
+      (await git.getRebaseState(resource.path)) !== null ||
+      (recoverFault && (await git.getStatus(resource.path)).trim() !== "")
+    )
+      continue;
+    const parents = await git.getCommitParentShas(resource.path);
+    if (
+      parents.length !== 2 ||
+      parents[0] !== operation.expectedRemoteHead ||
+      parents[1] !== operation.targetBaseHead ||
+      operation.localPreparation.mergeTree === undefined ||
+      (await git.getCommitTreeSha(resource.path)) !== operation.localPreparation.mergeTree ||
+      (await git.getRemoteBranchSha(resource.path, "origin", resource.branch, project)) !== target
+    )
+      continue;
+    const pr = await options.github.findPullRequestState({
+      cwd: project.repository.path,
+      repository: project.repository.github,
+      headBranch: resource.branch,
+      baseBranch: project.repository.defaultBranch,
+      project,
     });
     if (
-      pr?.state === "OPEN" &&
-      pr.url === operation.pullRequest.url &&
-      pr.headRefOid === operation.publication.resultingHead &&
-      pr.headRefName === taskResources(_options.project, operation.cardId).branch &&
-      pr.baseRefName === _options.project.repository.defaultBranch &&
-      task.pullRequest.headSha === operation.expectedRemoteHead
-    ) {
-      _options.taskStore.compareAndSwap(task.cardId, task.revision, {
-        ...task,
-        pullRequest: {
-          ...task.pullRequest,
-          headSha: operation.publication.resultingHead,
-        },
-        reviewObservation: undefined,
-        revision: task.revision + 1,
-        updatedAt: new Date(Math.max(Date.now(), Date.parse(task.updatedAt) + 1)).toISOString(),
-      });
-    }
+      pr?.state !== "OPEN" ||
+      pr.url !== operation.pullRequest.url ||
+      pr.headRefOid !== target ||
+      pr.headRefName !== resource.branch ||
+      pr.baseRefName !== project.repository.defaultBranch ||
+      pr.headRepository?.name.toLowerCase() !== repo ||
+      pr.headRepositoryOwner?.login.toLowerCase() !== owner
+    )
+      continue;
+    signal.throwIfAborted();
+    commitMaintenanceHead(project, options.taskStore, task, operation, recoverFault);
+    if (recoverFault)
+      logger
+        .child({ projectId: project.id, cardId: task.cardId })
+        .event(`Restored verified maintenance checkpoint for ${target}`);
   }
 }

@@ -17,6 +17,10 @@ import {
   type MaintainOutdatedPrOptions,
 } from "../src/orchestrator/maintain-outdated-pr.js";
 import { GitClient } from "../src/git/git-client.js";
+import {
+  readTrustedCommitState,
+  writeTrustedCommitState,
+} from "../src/orchestrator/trusted-commit-state.js";
 import { createIsolatedGitFixture } from "./support/isolated-git-fixture.js";
 
 let root: string | undefined;
@@ -94,6 +98,15 @@ async function publishedTask(conflict = false) {
     revision: 1,
     createdAt: "2026-11-01T10:00:00.000Z",
     updatedAt: "2026-11-01T10:00:00.000Z",
+  });
+  writeTrustedCommitState(project, "card", {
+    version: 1,
+    kind: "trusted-commit",
+    projectId: project.id,
+    cardId: "card",
+    taskBranch: "agent/card",
+    defaultBranch: "main",
+    commitSha: published,
   });
   const client = new GitClient(async (cwd, args) => git(cwd, ...args));
   let terminal: "OPEN" | "CLOSED" = "OPEN";
@@ -207,6 +220,9 @@ describe("additive published PR maintenance", () => {
 
     expect(await maintainOutdatedPr(options)).toBe("completed");
     expect(git(f.worktree, "show", "-s", "--format=%P", "HEAD")).toBe(`${f.published} ${f.base}`);
+    expect(readTrustedCommitState(options.project, "card")?.commitSha).toBe(
+      f.options.taskStore.read("card")?.pullRequest?.headSha,
+    );
     expect(queue.get(oldId)).toMatchObject({
       status: "retired",
       retirementReason: "superseded-observation",

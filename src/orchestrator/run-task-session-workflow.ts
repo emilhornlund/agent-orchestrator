@@ -1759,6 +1759,9 @@ async function runTaskSessionWorkflowAttempt(
     maintenanceStore,
     mutationQueue: queue,
     github,
+    git,
+    signal,
+    readCard: (cardId) => trello.getCard(cardId),
   });
   const shouldPreserveTerminalMaintenanceArtifacts = (cardId: string): boolean =>
     hasUnresolvedLegacyMaintenance ||

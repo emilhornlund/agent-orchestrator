@@ -465,6 +465,13 @@ synchronization and safe project release remain independent of retained artifact
 
 ## Additive maintenance and legacy rewrite fences
 
+The verified maintained PR head and trusted commit are recorded together. An older worker may have
+published the merge while retaining the prior trusted SHA, causing
+`Worktree HEAD does not match the persisted trusted commit`. Keep the original volumes and Human
+Review card in place. The worker rechecks the completed maintenance record, exact merge parents and
+tree, local branch, remote ref, and open PR before restoring the checkpoint. Missing or conflicting
+evidence keeps the original attention fence.
+
 Current maintenance merges the pinned target commit into the existing published task branch,
 retaining previous commits and the same PR. Persisted provenance, pre-dispatch file/index baselines,
 expected merge parents/tree and exact remote head establish recovery. An accepted merge or push is
