@@ -3669,6 +3669,7 @@ async function runTaskSessionWorkflowAttempt(
     latestCanonicalCardId &&
     (latestCanonicalTask?.phase === "ci" ||
       latestCanonicalTask?.phase === "human-feedback" ||
+      canResumeFailedFeedbackReview(latestCanonicalTask, queue.getActive()) ||
       canResumeFeedbackReviewRepair(latestCanonicalTask, queue.getActive())) &&
     !latestHumanReviewCards.some((candidate) => candidate.id === latestCanonicalCardId)
   )

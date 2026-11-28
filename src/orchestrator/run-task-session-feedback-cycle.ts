@@ -796,11 +796,15 @@ export async function runTaskSessionFeedbackCycle(
   const actionableFeedback = ledger.entries.filter(
     (item) =>
       pendingIds.has(`${item.kind}:${item.id}`) &&
-      (resumingReviewRepair || item.status === "pending") &&
+      (resumingReviewRepair ||
+        item.status === "pending" ||
+        (recoveringReview &&
+          item.isCurrent !== false &&
+          (item.status === "verified" || item.status === "escalated"))) &&
       item.actionability === "actionable",
   );
   if (
-    resumingReviewRepair &&
+    (resumingReviewRepair || recoveringReview) &&
     (actionableFeedback.length === 0 || actionableFeedback.length !== pendingIds.size)
   )
     throw new Error("Reserved feedback review has no matching persisted feedback context");
