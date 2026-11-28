@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { PROCESS_CAPTURE_MAX_BYTES } from "../process/process-runtime.js";
 import type { TaskExecutionStore } from "./task-execution-store.js";
 import type { PendingPrimaryInspection, PrimaryOperationEntry } from "./run-primary-operation.js";
 
@@ -65,7 +66,7 @@ export async function inspectPrimaryOperationEvidence(
       const resultFile = path.join(path.dirname(file), "result.json");
       assertNoSymlinks(trusted, resultFile);
       const resultStat = fs.lstatSync(resultFile);
-      if (!resultStat.isFile() || resultStat.size > 700 * 1024) return unknown;
+      if (!resultStat.isFile() || resultStat.size > PROCESS_CAPTURE_MAX_BYTES) return unknown;
       const bytes = fs.readFileSync(resultFile);
       if (createHash("sha256").update(bytes).digest("hex") !== ref.sha256) return unknown;
       const value: unknown = JSON.parse(bytes.toString("utf8"));
@@ -116,7 +117,7 @@ export async function inspectPrimaryOperationEvidence(
         const resultFile = path.join(path.dirname(file), "result.json");
         assertNoSymlinks(trusted, resultFile);
         const resultStat = fs.lstatSync(resultFile);
-        if (!resultStat.isFile() || resultStat.size > 700 * 1024) return unknown;
+        if (!resultStat.isFile() || resultStat.size > PROCESS_CAPTURE_MAX_BYTES) return unknown;
         const bytes = fs.readFileSync(resultFile);
         if (createHash("sha256").update(bytes).digest("hex") !== ref.sha256) return unknown;
         const value: unknown = JSON.parse(bytes.toString("utf8"));

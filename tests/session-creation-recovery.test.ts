@@ -40,6 +40,7 @@ function fixture(
     | "evidence-failure"
     | "spawn-failure" = "success",
   patch: Partial<TaskExecutionRecord> = {},
+  traceBytes = 0,
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "session-creation-recovery-"));
   roots.push(root);
@@ -83,6 +84,7 @@ function fixture(
     type: "text",
     sessionID: "ses_original",
     part: { type: "text", text: "retained planning output" },
+    ...(traceBytes === 0 ? {} : { trace: "x".repeat(traceBytes) }),
   });
   const exitedSuccessfully = status === "success" || status === "evidence-failure";
   if (status !== "running")
@@ -261,8 +263,8 @@ function fixture(
   };
 }
 
-it("reconciles a completed unbound session after restart and replays its original plan without dispatch", async () => {
-  const f = fixture();
+it("reconciles a completed unbound session and reuses its large planning result without redispatch", async () => {
+  const f = fixture("success", {}, 1024 * 1024);
   f.restart();
   expect(hasDueTaskSessionRecoveryWait(f.runStore.read())).toBe(true);
   expect(await f.recover()).toBe("recovered");

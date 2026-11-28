@@ -8,6 +8,7 @@ import {
   ProcessEvidenceError,
   ProcessGroupTerminationError,
   getProcessRuntime,
+  PROCESS_CAPTURE_MAX_BYTES,
   registerProcessSecrets,
 } from "../src/process/process-runtime.js";
 import { redactSecrets } from "../src/security/redact-secrets.js";
@@ -58,6 +59,21 @@ describe("process evidence failure containment", () => {
       dispatchState: "not-dispatched",
     });
     expect(metadata.pid).toBeUndefined();
+  });
+
+  it("records a typed failure and retains the stream when the serialized result exceeds the limit", () => {
+    const evidence = beginProcessEvidence("opencode run", root, [], root);
+    // Escaping can make a result larger than its captured stream.
+    const output = "\0".repeat(Math.ceil(PROCESS_CAPTURE_MAX_BYTES / 6));
+    evidence.append("stdout", output);
+    evidence.finish("success", { exitCode: 0, result: { output } });
+    expect(evidence.failure).toBeInstanceOf(ProcessEvidenceError);
+    const metadata: unknown = JSON.parse(fs.readFileSync(evidence.metadataPath, "utf8"));
+    expect(metadata).toMatchObject({ status: "evidence-failure", exitCode: 0, treeStopped: true });
+    expect(metadata).not.toHaveProperty("resultArtifact");
+    expect(fs.statSync(path.join(path.dirname(evidence.metadataPath), "stdout.txt")).size).toBe(
+      Buffer.byteLength(output),
+    );
   });
 
   it("throws explicit typed failure when terminal metadata cannot be written", () => {
