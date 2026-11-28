@@ -11,6 +11,7 @@ import {
   getCommitResultPath,
   getCommitResultRelativePath,
   InvalidCommitResultError,
+  MissingCommitResultError,
   readCommitResult,
   repositorySnapshotsEqual,
 } from "../opencode/commit-result.js";
@@ -202,7 +203,7 @@ export async function runTaskSessionCommitMessage(
   }
 
   let message: string;
-  let invalidResult: InvalidCommitResultError | undefined;
+  let unusableResult: InvalidCommitResultError | MissingCommitResultError | undefined;
   try {
     message = readCommitResult(options.worktreePath, resultArtifactHash).message;
   } catch (error) {
@@ -212,8 +213,11 @@ export async function runTaskSessionCommitMessage(
       fs.existsSync(getCommitResultPath(options.worktreePath))
     ) {
       message = readCommitResult(options.worktreePath).message;
-    } else if (error instanceof InvalidCommitResultError) {
-      invalidResult = error;
+    } else if (
+      error instanceof InvalidCommitResultError ||
+      error instanceof MissingCommitResultError
+    ) {
+      unusableResult = error;
       message = "";
     } else {
       throw error;
@@ -225,13 +229,24 @@ export async function runTaskSessionCommitMessage(
       "Commit-message generation changed source files outside its owned result artifact",
     );
   }
-  if (invalidResult !== undefined) {
-    // This path is derived from this exact operation's stable identity. Remove
-    // only that owned malformed result after confirming source scope is intact.
-    clearCommitResult(options.worktreePath, resultArtifactHash);
+  if (unusableResult !== undefined) {
+    if (unusableResult instanceof InvalidCommitResultError) {
+      // Remove only the malformed result owned by this intent after verifying source scope.
+      clearCommitResult(options.worktreePath, resultArtifactHash);
+    } else if (
+      fs.lstatSync(getCommitResultPath(options.worktreePath, resultArtifactHash), {
+        throwIfNoEntry: false,
+      })
+    ) {
+      throw new CommitMessageRecoveryBlockedError(
+        "Commit-message result appeared after the missing-result check; preserving it for recovery",
+      );
+    }
     throw new CommitMessageAdviceUnavailableError(
-      "Commit-message advice returned a malformed result; use the deterministic fallback",
-      { cause: invalidResult },
+      unusableResult instanceof MissingCommitResultError
+        ? "Commit-message advice did not write its result; use the deterministic fallback"
+        : "Commit-message advice returned a malformed result; use the deterministic fallback",
+      { cause: unusableResult },
     );
   }
 
