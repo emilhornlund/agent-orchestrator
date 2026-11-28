@@ -110,6 +110,7 @@ import {
   TaskSessionImplementationWaitingError,
 } from "../task-session/run-task-session-implementation.js";
 import {
+  hasLiveTaskSessionCheckEvidence,
   runTaskSessionValidation,
   restorePersistedTaskSessionQualityEvidence,
   type TaskSessionValidationResult,
@@ -5681,6 +5682,8 @@ async function runTaskSessionWorkflowAttempt(
     // A review repair is a durable primary operation, not a request to restart
     // the task's initial implementation. Recover it before the generic
     // implementation or validation routes can dispatch another operation.
+    let recoveredQuality:
+      Awaited<ReturnType<typeof runTaskSessionValidationWithRepairs>> | undefined;
     if (
       (taskRecord.phase === "implementation" || taskRecord.phase === "validation") &&
       taskRecord.reviewRepair?.activePrimaryOperation !== undefined
@@ -5696,8 +5699,6 @@ async function runTaskSessionWorkflowAttempt(
       const expectedSession = taskRecord.primarySessionId;
       if (expectedSession === undefined)
         throw new Error("Reserved review repair has no primary session");
-      let recoveredQuality:
-        Awaited<ReturnType<typeof runTaskSessionValidationWithRepairs>> | undefined;
       let recoveredValidation: TaskSessionValidationResult | undefined;
       let recoveredCoverage: TaskSessionValidationResult | null = null;
       const runReservedReview = async (
@@ -6108,11 +6109,20 @@ async function runTaskSessionWorkflowAttempt(
       } else {
         if (stale)
           throw new Error("Persisted local quality evidence is stale after task-session restart");
-        const validation = restorePersistedTaskSessionQualityEvidence(validationEvidence);
+        const recoveredReviewQuality =
+          phaseRecord.phase === "review" &&
+          recoveredQuality?.validation.contentIdentity === currentIdentity &&
+          recoveredQuality.coverage.contentIdentity === currentIdentity
+            ? recoveredQuality
+            : undefined;
+        const validation =
+          recoveredReviewQuality?.validation ??
+          restorePersistedTaskSessionQualityEvidence(validationEvidence);
         const coverage =
-          coverageEvidence === undefined
+          recoveredReviewQuality?.coverage ??
+          (coverageEvidence === undefined
             ? await runTaskSessionCoverage(validationOptions)
-            : restorePersistedTaskSessionQualityEvidence(coverageEvidence);
+            : restorePersistedTaskSessionQualityEvidence(coverageEvidence));
         quality = {
           validation,
           coverage,
@@ -6930,11 +6940,13 @@ async function runTaskSessionWorkflowAttempt(
       let freshIdentity = await getTaskSessionSourceSnapshotIdentity(git, worktreePath);
       let freshValidation = currentValidation;
       let freshCoverage = currentCoverage;
-      // Reuse observations from the live validation/review sequence only. Restored
-      // observations do not attest to the current runtime's task environment.
+      // A recovered attempt can have freshly run checks in this worker. Only
+      // live evidence attests to the current task scope and environment.
       const canReuseQuality =
-        recoveryRecord === null &&
-        phaseRecord.phase === "validation" &&
+        (project.repository.validationCommand === undefined ||
+          hasLiveTaskSessionCheckEvidence(currentValidation, validationOptions)) &&
+        (project.repository.coverageCommand === undefined ||
+          hasLiveTaskSessionCheckEvidence(currentCoverage, validationOptions)) &&
         decideValidatedHumanReviewPublication({
           currentContentIdentity: freshIdentity,
           validation: currentValidation,

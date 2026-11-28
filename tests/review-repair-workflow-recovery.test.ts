@@ -105,7 +105,7 @@ describe("production workflow recovery of reserved review repairs", () => {
       false,
     ],
     [
-      "later pass with its original durable prompt",
+      "later pass with its original durable prompt and no redundant publication validation",
       "implementation",
       true,
       true,
@@ -1297,7 +1297,7 @@ describe("production workflow recovery of reserved review repairs", () => {
         });
         expect(
           runCommand.mock.calls.filter(([options]) => options.command === "validate"),
-        ).toHaveLength(3);
+        ).toHaveLength(2);
         expect(github.findPullRequestState).toHaveBeenCalled();
         expect(resumed.reviewRepair).toMatchObject({
           status: "exhausted",
