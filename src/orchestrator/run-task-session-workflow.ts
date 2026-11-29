@@ -41,6 +41,8 @@ import type { OpenCodeClient } from "../opencode/opencode-client.js";
 import { runBoundedCiReview } from "../task-session/run-bounded-ci-review.js";
 import {
   inspectPublishedFeedbackRecovery,
+  inspectCommittedFeedbackPublication,
+  getCommittedFeedbackPublicationCandidate,
   parsePublishedRecoveryWait,
   publishedRecoveryWaitKey,
   readPublishedRecoveryWait,
@@ -110,6 +112,7 @@ import {
   TaskSessionImplementationWaitingError,
 } from "../task-session/run-task-session-implementation.js";
 import {
+  hasLiveTaskSessionCheckEvidence,
   runTaskSessionValidation,
   restorePersistedTaskSessionQualityEvidence,
   type TaskSessionValidationResult,
@@ -3644,6 +3647,110 @@ async function runTaskSessionWorkflowAttempt(
     const recoveryRecord = taskStore.read(executionRecoveryCard.id);
     if (recoveryRecord === null)
       throw new Error(`Canonical recovery task disappeared: ${executionRecoveryCard.id}`);
+    const authority = ProjectRunAuthority.current(project.id);
+    const recoveryRun = authority?.store.read();
+    let committed: Awaited<ReturnType<typeof inspectCommittedFeedbackPublication>> = null;
+    if (
+      authority &&
+      recoveryRun &&
+      !hasUnresolvedLegacyMaintenance &&
+      getCommittedFeedbackPublicationCandidate(recoveryRun, recoveryRecord)
+    ) {
+      const prior = readPublishedRecoveryWait(recoveryRun, recoveryRecord);
+      if (prior && Date.now() < Date.parse(prior.retryAt)) return;
+      try {
+        committed = await inspectCommittedFeedbackPublication({
+          project,
+          authority,
+          card: executionRecoveryCard,
+          task: recoveryRecord,
+          git,
+          github,
+          commands,
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const reason = sanitizeControlledText(
+          error instanceof Error ? error.message : "Committed feedback recovery inspection failed",
+        ).slice(0, 2_000);
+        const deferred = {
+          reason,
+          retryAt: new Date(
+            Date.now() + Math.max(options.retryIntervalMs ?? 0, 60_000),
+          ).toISOString(),
+          taskRevision: recoveryRecord.revision,
+        };
+        authority.mutate(
+          publishedRecoveryWaitKey,
+          deferred,
+          () => ({ value: deferred, result: undefined }),
+          parsePublishedRecoveryWait,
+        );
+        if (prior?.reason !== reason)
+          logger
+            .child({ projectId: project.id, cardId: recoveryRecord.cardId })
+            .warn(`Committed feedback recovery deferred until ${deferred.retryAt}: ${reason}`);
+        return;
+      }
+    }
+    if (committed) {
+      const card = executionRecoveryCard;
+      taskStore.compareAndSwap(card.id, recoveryRecord.revision, {
+        ...recoveryRecord,
+        phase: "publication",
+        recoveryAttentionReason: undefined,
+        recoveryWait: undefined,
+        feedbackCommitRecoveryAttemptEventId: committed.operationId,
+        revision: recoveryRecord.revision + 1,
+        updatedAt: timestamp(recoveryRecord),
+      });
+      logger
+        .child({ projectId: project.id, cardId: card.id })
+        .event(
+          `Recovered original committed feedback correction ${committed.commitSha} for ${committed.pullRequestUrl}`,
+        );
+      await runTaskSessionFeedbackCycle({
+        project,
+        card,
+        taskStore,
+        planStore,
+        ledgerStore: feedbackLedgerStore,
+        mutationQueue: queue,
+        trello,
+        git,
+        github,
+        openCode,
+        commands,
+        signal,
+        worktreePath: committed.resources.path,
+        recoveredCommitSha: committed.commitSha,
+        observation: {
+          state: "OPEN",
+          cardId: card.id,
+          pullRequestUrl: committed.pullRequestUrl,
+          headSha: committed.parent,
+          ciEvaluation: {
+            status: "uncertain",
+            expectedHeadSha: committed.parent,
+            observedHeadSha: committed.parent,
+            expectedCheckNames: [],
+            diagnostic: "Recovering a local commit; CI will be observed after publication",
+          },
+          expectedCheckNames: [],
+          feedbackIds: [],
+          requestedChanges: null,
+          conversationComments: [],
+          baseRelation: "uncertain",
+        },
+        prepareAttachmentContext: () => options.prepareAttachmentContext(card),
+        ...(emailNotifier === undefined ? {} : { emailNotifier }),
+        ...(options.retryIntervalMs === undefined
+          ? {}
+          : { retryIntervalMs: options.retryIntervalMs }),
+      });
+      return;
+    }
     const recoveryPath = taskResources(project, executionRecoveryCard.id).path;
     const recovery = await reconcileOwnedTaskForResume(
       executionRecoveryCard,
@@ -3668,6 +3775,7 @@ async function runTaskSessionWorkflowAttempt(
     latestCanonicalCardId &&
     (latestCanonicalTask?.phase === "ci" ||
       latestCanonicalTask?.phase === "human-feedback" ||
+      canResumeFailedFeedbackReview(latestCanonicalTask, queue.getActive()) ||
       canResumeFeedbackReviewRepair(latestCanonicalTask, queue.getActive())) &&
     !latestHumanReviewCards.some((candidate) => candidate.id === latestCanonicalCardId)
   )
@@ -5681,6 +5789,8 @@ async function runTaskSessionWorkflowAttempt(
     // A review repair is a durable primary operation, not a request to restart
     // the task's initial implementation. Recover it before the generic
     // implementation or validation routes can dispatch another operation.
+    let recoveredQuality:
+      Awaited<ReturnType<typeof runTaskSessionValidationWithRepairs>> | undefined;
     if (
       (taskRecord.phase === "implementation" || taskRecord.phase === "validation") &&
       taskRecord.reviewRepair?.activePrimaryOperation !== undefined
@@ -5696,8 +5806,6 @@ async function runTaskSessionWorkflowAttempt(
       const expectedSession = taskRecord.primarySessionId;
       if (expectedSession === undefined)
         throw new Error("Reserved review repair has no primary session");
-      let recoveredQuality:
-        Awaited<ReturnType<typeof runTaskSessionValidationWithRepairs>> | undefined;
       let recoveredValidation: TaskSessionValidationResult | undefined;
       let recoveredCoverage: TaskSessionValidationResult | null = null;
       const runReservedReview = async (
@@ -6108,11 +6216,20 @@ async function runTaskSessionWorkflowAttempt(
       } else {
         if (stale)
           throw new Error("Persisted local quality evidence is stale after task-session restart");
-        const validation = restorePersistedTaskSessionQualityEvidence(validationEvidence);
+        const recoveredReviewQuality =
+          phaseRecord.phase === "review" &&
+          recoveredQuality?.validation.contentIdentity === currentIdentity &&
+          recoveredQuality.coverage.contentIdentity === currentIdentity
+            ? recoveredQuality
+            : undefined;
+        const validation =
+          recoveredReviewQuality?.validation ??
+          restorePersistedTaskSessionQualityEvidence(validationEvidence);
         const coverage =
-          coverageEvidence === undefined
+          recoveredReviewQuality?.coverage ??
+          (coverageEvidence === undefined
             ? await runTaskSessionCoverage(validationOptions)
-            : restorePersistedTaskSessionQualityEvidence(coverageEvidence);
+            : restorePersistedTaskSessionQualityEvidence(coverageEvidence));
         quality = {
           validation,
           coverage,
@@ -6930,11 +7047,13 @@ async function runTaskSessionWorkflowAttempt(
       let freshIdentity = await getTaskSessionSourceSnapshotIdentity(git, worktreePath);
       let freshValidation = currentValidation;
       let freshCoverage = currentCoverage;
-      // Reuse observations from the live validation/review sequence only. Restored
-      // observations do not attest to the current runtime's task environment.
+      // A recovered attempt can have freshly run checks in this worker. Only
+      // live evidence attests to the current task scope and environment.
       const canReuseQuality =
-        recoveryRecord === null &&
-        phaseRecord.phase === "validation" &&
+        (project.repository.validationCommand === undefined ||
+          hasLiveTaskSessionCheckEvidence(currentValidation, validationOptions)) &&
+        (project.repository.coverageCommand === undefined ||
+          hasLiveTaskSessionCheckEvidence(currentCoverage, validationOptions)) &&
         decideValidatedHumanReviewPublication({
           currentContentIdentity: freshIdentity,
           validation: currentValidation,

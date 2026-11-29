@@ -323,6 +323,15 @@ episode; continuing failure or a new SHA alone cannot.
 
 ## Feedback and replies
 
+If a feedback round stops after committing locally but before pushing, retain the original worktree,
+queue, Working card, and open PR. The worker can resume the same publication after it verifies the
+stopped writer, completed commit journal, exact reviewed source, and original PR and remote branch
+at the local commit's sole parent. This also recognizes the older
+`Partially published task has no unambiguous trusted commit/remote state` attention record for that
+exact checkpoint. Recovery reuses the local commit and original feedback round; it does not rerun
+the correction or create a replacement commit or PR. Unresolved effects, changed heads, and unknown
+writer evidence retain the existing fence.
+
 ### External head adoption
 
 Upgrade and restart with the same runtime volumes and project identity. Previously idle sessions

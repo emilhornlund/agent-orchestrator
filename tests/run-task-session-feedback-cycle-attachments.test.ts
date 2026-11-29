@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectConfig } from "../src/config/config.js";
+import * as publication from "../src/orchestrator/publish-task-session-card.js";
 import {
+  feedbackOperationId,
   persistQualityEvidence,
   refreshCurrentTaskFeedback,
   runTaskSessionFeedbackCycle,
@@ -12,6 +14,7 @@ import { FeedbackLedgerStore } from "../src/task-session/feedback-ledger-store.j
 import { TaskExecutionStore } from "../src/task-session/task-execution-store.js";
 import { TaskMutationQueue } from "../src/task-session/task-mutation-queue.js";
 import { TaskPlanStore } from "../src/task-session/task-plan-store.js";
+import { getTaskSessionSourceSnapshotIdentity } from "../src/task-session/source-snapshot.js";
 import type { TrelloCard } from "../src/trello/trello-client.js";
 import { OpenCodeClient } from "../src/opencode/opencode-client.js";
 import { actionableFeedbackResponse } from "./support/feedback-classification-response.js";
@@ -401,6 +404,187 @@ describe("Human Review attachment preparation", () => {
     expect(prepareAttachmentContext).not.toHaveBeenCalled();
     expect(f.common.mutationQueue.list()).toEqual([]);
   });
+
+  it.each(["review", "publication"] as const)(
+    "resumes the original already verified feedback round from %s",
+    async (phase) => {
+      const f = fixture();
+      const { card, project, taskStore, ledgerStore, mutationQueue, worktreePath, openCode } =
+        f.common;
+      const observation = {
+        ...f.observation,
+        conversationComments: [
+          {
+            id: 10,
+            author: "human",
+            body: "Please fix this",
+            createdAt: "2026-10-24T09:00:00.000Z",
+            updatedAt: null,
+          },
+        ],
+      } as never;
+      await refreshCurrentTaskFeedback({ ...f.common, cardId: card.id, observation });
+      const ledger = ledgerStore.read(card.id)!;
+      expect(ledger.entries).toMatchObject([{ id: "10", actionability: "actionable" }]);
+      const operationId = feedbackOperationId(f.observation.headSha, ledger.entries);
+      const recoveredCommitSha = phase === "publication" ? "b".repeat(40) : undefined;
+      ledgerStore.compareAndSwap(card.id, ledger.revision, {
+        ...ledger,
+        revision: ledger.revision + 1,
+        updatedAt: new Date().toISOString(),
+        entries: ledger.entries.map((entry) => ({
+          ...entry,
+          status: "verified",
+          resolution: "verified-fixed",
+          verificationEvidence: ["The working correction addresses the request"],
+        })),
+      });
+      mutationQueue.enqueue({
+        eventId: operationId,
+        operationKey: operationId,
+        projectId: project.id,
+        cardId: card.id,
+        kind: "feedback",
+        enqueuedAt: ledger.updatedAt,
+      });
+      mutationQueue.claimForRecovery(operationId);
+      mutationQueue.fail(operationId);
+      fs.mkdirSync(project.repository.path, { recursive: true });
+      fs.mkdirSync(worktreePath, { recursive: true });
+      const git = {
+        getCurrentBranch: async () => "agent/card",
+        getHeadSha: async () => recoveredCommitSha ?? f.observation.headSha,
+        getStatus: async () => (recoveredCommitSha === undefined ? " M src.ts" : ""),
+        getHeadTrackedFiles: async () => [],
+        getIndexEntries: async () => "",
+        getUntrackedFiles: async () => [],
+        getDiff: async () => "",
+      };
+      const contentIdentity = await getTaskSessionSourceSnapshotIdentity(git, worktreePath);
+      const prior = taskStore.read(card.id)!;
+      taskStore.compareAndSwap(card.id, prior.revision, {
+        ...prior,
+        phase,
+        revision: prior.revision + 1,
+        updatedAt: new Date().toISOString(),
+        feedbackRecoveryAttemptEventId: operationId,
+        ...(recoveredCommitSha === undefined
+          ? {}
+          : { feedbackCommitRecoveryAttemptEventId: operationId }),
+        expectedTrelloListId: "working",
+        feedbackRemediation: {
+          operationId,
+          status: "changed",
+          headSha: f.observation.headSha,
+          ledgerRevision: ledger.revision,
+          feedbackIds: ledger.entries.map(({ kind, id }) => `${kind}:${id}`),
+        },
+        reviewRepair: {
+          cycleId: `${prior.operationKey}:feedback:${operationId}`,
+          status: "exhausted",
+          stopReason: "attempt-limit",
+          finalReview: {
+            version: 1,
+            projectId: project.id,
+            cardId: card.id,
+            verdict: "fail",
+            blockingFindings: [
+              {
+                kind: "defect",
+                summary: "Advisory finding",
+                detail: "An unrelated concern remains",
+              },
+            ],
+            requirementAssessments: [],
+            reviewedContentIdentity: contentIdentity,
+          },
+        },
+      });
+      const stopAtPreparation = new Error("stop at resumed attachment preparation");
+      const prepareAttachmentContext = vi.fn(async (): Promise<undefined> => {
+        throw stopAtPreparation;
+      });
+      const dispatch = vi.spyOn(openCode, "run");
+      if (recoveredCommitSha !== undefined) {
+        await expect(
+          runTaskSessionFeedbackCycle({
+            ...f.common,
+            card: { ...card, idList: "working" },
+            git: { ...git, getHeadSha: async () => "c".repeat(40) } as never,
+            observation,
+            recoveredCommitSha,
+            prepareAttachmentContext,
+          }),
+        ).rejects.toThrow("lacks verified queue, branch, PR head or source evidence");
+        expect(prepareAttachmentContext).not.toHaveBeenCalled();
+
+        prepareAttachmentContext.mockResolvedValue(undefined);
+        const stopAfterVerification = new Error("stop after prepared feedback verification");
+        const publish = vi
+          .spyOn(publication, "publishTaskSessionCard")
+          .mockImplementation(async (options) => {
+            expect(options.recoveredCommitSha).toBe(recoveredCommitSha);
+            expect(dispatch).not.toHaveBeenCalled();
+            await options.verifyPreparedContent();
+            throw stopAfterVerification;
+          });
+        dispatch.mockResolvedValue({
+          exitCode: 0,
+          errorOutput: "",
+          output: JSON.stringify({
+            version: 1,
+            projectId: project.id,
+            cardId: card.id,
+            headSha: recoveredCommitSha,
+            contentIdentity,
+            dispositions: ledger.entries.map(({ kind, id }) => ({
+              feedbackId: `${kind}:${id}`,
+              status: "verified-fixed",
+              evidence: ["Verified on the prepared commit"],
+            })),
+          }),
+        });
+        try {
+          await expect(
+            runTaskSessionFeedbackCycle({
+              ...f.common,
+              card: { ...card, idList: "working" },
+              trello: { getCard: async () => ({ ...card, idList: "working" }) } as never,
+              commands: {
+                run: async () => ({ exitCode: 0, output: "passed", errorOutput: "" }),
+              } as never,
+              git: git as never,
+              observation,
+              recoveredCommitSha,
+              prepareAttachmentContext,
+            }),
+          ).rejects.toBe(stopAfterVerification);
+          expect(publish).toHaveBeenCalledOnce();
+          expect(dispatch).toHaveBeenCalledOnce();
+          expect(dispatch.mock.calls[0]?.[0].prompt).toContain(recoveredCommitSha);
+          expect(ledgerStore.read(card.id)?.entries[0]?.verificationEvidence).toEqual([
+            "Verified on the prepared commit",
+          ]);
+        } finally {
+          publish.mockRestore();
+        }
+        return;
+      }
+      await expect(
+        runTaskSessionFeedbackCycle({
+          ...f.common,
+          card: { ...card, idList: "working" },
+          git: git as never,
+          observation,
+          ...(recoveredCommitSha === undefined ? {} : { recoveredCommitSha }),
+          prepareAttachmentContext,
+        }),
+      ).rejects.toBe(stopAtPreparation);
+      expect(prepareAttachmentContext).toHaveBeenCalledOnce();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(mutationQueue.getActive()?.eventId).toBe(operationId);
+    },
+  );
 
   it("refreshes attachments for actionable feedback before remediation", async () => {
     const f = fixture();

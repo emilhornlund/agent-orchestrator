@@ -83,6 +83,38 @@ function fixture(status = "nonzero") {
   };
 }
 describe("inspectPrimaryOperationEvidence", () => {
+  it("recovers a large completed implementation result before the ledger observed completion", async () => {
+    const f = fixture("running");
+    const result = {
+      exitCode: 0,
+      output: "tool output\n".repeat(95_000),
+      errorOutput: "",
+      processExecutionId: "exec",
+      sessionId: "session",
+    };
+    const bytes = Buffer.from(JSON.stringify(result));
+    fs.writeFileSync(path.join(path.dirname(f.metadataPath), "result.json"), bytes);
+    fs.writeFileSync(
+      f.metadataPath,
+      JSON.stringify({
+        executionId: "exec",
+        cwd: f.cwd,
+        sessionId: "session",
+        status: "success",
+        treeStopped: true,
+        exitCode: 0,
+        resultArtifact: {
+          path: "result.json",
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      }),
+    );
+    expect(await inspectPrimaryOperationEvidence(f.store, "card", "op", f.identity)).toEqual({
+      status: "completed",
+      result,
+    });
+  });
+
   it("resumes repeated cooperative shutdowns without charging the genuine failure allowance", async () => {
     const f = fixture("running");
     for (let attempt = 1; attempt <= 5; attempt++) {
@@ -144,7 +176,7 @@ describe("inspectPrimaryOperationEvidence", () => {
     const f = fixture();
     const result = {
       exitCode: 1,
-      output: '{"type":"error"}',
+      output: `${"tool output\n".repeat(95_000)}{"type":"error"}`,
       errorOutput: "",
       processExecutionId: "exec",
       sessionId: "session",

@@ -352,8 +352,12 @@ export function beginProcessEvidence(
         let resultArtifact: { path: string; sha256: string } | undefined;
         if (result !== undefined) {
           const bytes = Buffer.from(JSON.stringify(result));
-          if (bytes.byteLength > 700 * 1024) finalStatus = "evidence-failure";
-          else {
+          if (bytes.byteLength > PROCESS_CAPTURE_MAX_BYTES) {
+            finalStatus = "evidence-failure";
+            failure ??= new ProcessEvidenceError(
+              `Process result exceeded ${PROCESS_CAPTURE_MAX_BYTES} bytes; diagnostics: ${metadataPath}`,
+            );
+          } else {
             const resultPath = path.join(directory, "result.json");
             const temporary = `${resultPath}.${randomUUID()}.tmp`;
             fs.writeFileSync(temporary, bytes, { mode: 0o600, flag: "wx" });

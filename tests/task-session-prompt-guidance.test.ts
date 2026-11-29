@@ -37,24 +37,45 @@ const approvedPlan: TaskPlan = {
   blockers: [],
 };
 
+const dependencyTask: TrelloCard = {
+  ...card,
+  desc: "Add a compatible development dependency using this repository's package manager.",
+};
 const prompts = [
-  buildTaskPlanningPrompt(projectId, card),
-  buildTaskSessionImplementationPrompt({ projectId, card, approvedPlan }),
-];
+  ["planning", buildTaskPlanningPrompt(projectId, dependencyTask)],
+  [
+    "planned implementation",
+    buildTaskSessionImplementationPrompt({ projectId, card: dependencyTask, approvedPlan }),
+  ],
+  [
+    "implementation without a plan",
+    buildTaskSessionImplementationPrompt({ projectId, card: dependencyTask }),
+  ],
+] as const;
 
 describe("task-session repository prompt guidance", () => {
-  it.each(prompts)("requires repository instructions and native skill discovery", (prompt) => {
-    expect(prompt).toContain("repository-root AGENTS.md");
-    expect(prompt).toContain("more-specific AGENTS.md");
-    expect(prompt).toContain(".opencode/skills/");
-    expect(prompt).toContain("native skill mechanism");
-  });
+  it.each(prompts)(
+    "requires repository instructions and native skill discovery in %s",
+    (_, prompt) => {
+      expect(prompt).toContain("repository-root AGENTS.md");
+      expect(prompt).toContain("more-specific AGENTS.md");
+      expect(prompt).toContain(".opencode/skills/");
+      expect(prompt).toContain("native skill mechanism");
+    },
+  );
 
-  it.each(prompts)("has an offline fallback when no skill is available", (prompt) => {
-    expect(prompt).toContain("If no relevant repository-local skill is available");
-    expect(prompt).toContain("do not download or install skills");
-    expect(prompt).toContain("or use external/global skills");
-  });
+  it.each(prompts)(
+    "keeps skill discovery offline without blocking dependency work in %s",
+    (_, prompt) => {
+      expect(prompt).toContain("If no relevant repository-local skill is available");
+      expect(prompt).toMatch(/do not download or install skills/i);
+      expect(prompt).toContain("or use external/global skills");
+      expect(prompt).toContain("Do not access the network to discover or obtain skills.");
+      expect(prompt).not.toMatch(/access the network[,;.]/i);
+      expect(prompt).toContain("the project's package registry");
+      expect(prompt).toContain("existing repository and execution permissions");
+    },
+  );
 
   it("keeps the original task as scope while treating the plan as advisory", () => {
     const prompt = buildTaskSessionImplementationPrompt({

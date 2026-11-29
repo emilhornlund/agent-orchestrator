@@ -53,6 +53,13 @@ const commitResultSchema = z.strictObject({
 
 export type CommitResult = z.infer<typeof commitResultSchema>;
 
+export class MissingCommitResultError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "MissingCommitResultError";
+  }
+}
+
 export class InvalidCommitResultError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -172,7 +179,7 @@ export function readCommitResult(worktreePath: string, intentHash?: string): Com
     stat = fs.lstatSync(resultPath);
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      throw new Error(`Commit result file not found: ${resultPath}`, {
+      throw new MissingCommitResultError(`Commit result file not found: ${resultPath}`, {
         cause: error,
       });
     }

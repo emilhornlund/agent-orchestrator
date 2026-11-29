@@ -15,6 +15,7 @@ import { TaskExecutionStore } from "../src/task-session/task-execution-store.js"
 import { getCommitResultRelativePath } from "../src/opencode/commit-result.js";
 import {
   CommitMessageAdviceUnavailableError,
+  CommitMessageRecoveryBlockedError,
   runTaskSessionCommitMessage,
 } from "../src/task-session/run-task-session-commit-message.js";
 import type { TrelloCard } from "../src/trello/trello-client.js";
@@ -232,6 +233,42 @@ describe("task-session commit-message recovery", () => {
       fixture.store.read(card.id)?.primaryOperations?.[fixture.options.operationId]
         ?.commitMessageResult,
     ).toBeUndefined();
+  });
+
+  it("reports missing advice on the same completed feedback intent without redispatch", async () => {
+    const fixture = createFixture();
+    fixture.runner.mockResolvedValue({ exitCode: 0, output: "done", errorOutput: "" });
+    const options = {
+      ...fixture.options,
+      commitIntentId: "feedback-round",
+      operationId: "feedback-round:commit-message",
+    };
+    await expect(runTaskSessionCommitMessage(options)).rejects.toBeInstanceOf(
+      CommitMessageAdviceUnavailableError,
+    );
+    const restartedStore = new TaskExecutionStore(path.join(root!, "state"), fixture.project);
+    await expect(
+      runTaskSessionCommitMessage({ ...options, taskRecordStore: restartedStore }),
+    ).rejects.toBeInstanceOf(CommitMessageAdviceUnavailableError);
+    expect(fixture.runner).toHaveBeenCalledOnce();
+    expect(restartedStore.read(card.id)?.primaryOperations?.[options.operationId]).toMatchObject({
+      status: "completed",
+      executions: 1,
+    });
+  });
+
+  it("does not fall back when missing advice is accompanied by a source change", async () => {
+    const fixture = createFixture();
+    fixture.runner.mockImplementation(async () => {
+      fs.writeFileSync(path.join(fixture.worktreePath, "src.ts"), "unexpected change\n");
+      return { exitCode: 0, output: "done", errorOutput: "" };
+    });
+    await expect(runTaskSessionCommitMessage(fixture.options)).rejects.toBeInstanceOf(
+      CommitMessageRecoveryBlockedError,
+    );
+    expect(fs.readFileSync(path.join(fixture.worktreePath, "src.ts"), "utf8")).toBe(
+      "unexpected change\n",
+    );
   });
 
   it("preserves its result and propagates filesystem read failures without fallback", async () => {

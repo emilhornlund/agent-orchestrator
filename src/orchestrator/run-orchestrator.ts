@@ -75,7 +75,10 @@ import { canRecheckReviewedPublication } from "../task-session/uncommitted-publi
 import { isOversizedReviewRecoveryCandidate } from "../task-session/oversized-review-recovery.js";
 import { completedMaintenanceCheckpointForRecovery } from "../task-session/maintenance-publication-recovery.js";
 import { externalHeadAttentionPhase } from "./reconcile-external-open-pr-head.js";
-import { readPublishedRecoveryWait } from "./published-feedback-recovery.js";
+import {
+  getCommittedFeedbackPublicationCandidate,
+  readPublishedRecoveryWait,
+} from "./published-feedback-recovery.js";
 import { TaskMutationQueue } from "../task-session/task-mutation-queue.js";
 
 export function hasDueTaskSessionRecoveryWait(
@@ -93,7 +96,10 @@ export function hasDueTaskSessionRecoveryWait(
     return true;
   if (externalHeadAttentionPhase(authorityRecord, taskProjection) !== null) return true;
   const recoveryWait = taskProjection.recoveryWait;
-  if (getLegacyPublishedGitHubReadRecoveryPhase(authorityRecord, taskProjection) !== null) {
+  if (
+    getCommittedFeedbackPublicationCandidate(authorityRecord, taskProjection) !== null ||
+    getLegacyPublishedGitHubReadRecoveryPhase(authorityRecord, taskProjection) !== null
+  ) {
     const deferred = readPublishedRecoveryWait(authorityRecord, taskProjection);
     return deferred === null || now >= Date.parse(deferred.retryAt);
   }
@@ -882,7 +888,8 @@ async function runProjectWorkerLoop(
       const publishedRecoveryWait =
         authorityRecord &&
         waitingTask &&
-        getLegacyPublishedGitHubReadRecoveryPhase(authorityRecord, waitingTask) !== null
+        (getCommittedFeedbackPublicationCandidate(authorityRecord, waitingTask) !== null ||
+          getLegacyPublishedGitHubReadRecoveryPhase(authorityRecord, waitingTask) !== null)
           ? readPublishedRecoveryWait(authorityRecord, waitingTask)
           : null;
       const resumableLegacyAttempt =

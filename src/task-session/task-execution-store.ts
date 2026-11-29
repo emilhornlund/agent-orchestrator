@@ -629,7 +629,7 @@ export class TaskExecutionStore {
       "result.json",
     );
     const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 700 * 1024)
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > PROCESS_CAPTURE_MAX_BYTES)
       throw new Error("Unsafe process result artifact");
     const bytes = fs.readFileSync(file);
     if (createHash("sha256").update(bytes).digest("hex") !== ref.sha256)
