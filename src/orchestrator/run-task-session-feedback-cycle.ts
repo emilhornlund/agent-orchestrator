@@ -104,6 +104,8 @@ export interface RunTaskSessionFeedbackCycleOptions {
   openCode: OpenCodeClient;
   commands: CommandRunner;
   worktreePath: string;
+  /** Supplied only by verified recovery of the original journaled commit. */
+  recoveredCommitSha?: string;
   attachmentContext?: CardAttachmentPromptContext;
   prepareAttachmentContext?: () => Promise<CardAttachmentPromptContext | undefined>;
   signal: AbortSignal;
@@ -411,14 +413,18 @@ export async function runTaskSessionFeedbackCycle(
     record,
     options.mutationQueue.getActive(),
   );
+  const recoveringCommitted = options.recoveredCommitSha !== undefined;
   if (
     record === null ||
-    (record.phase !== "human-feedback" && record.phase !== "review" && !resumingReviewRepair) ||
+    (recoveringCommitted
+      ? record.phase !== "publication"
+      : record.phase !== "human-feedback" && record.phase !== "review" && !resumingReviewRepair) ||
     record.pullRequest?.headSha !== observation.headSha
   ) {
     throw new Error("Feedback round task record does not match the current owned PR head");
   }
-  const recoveringReview = record.phase === "review" && !resumingReviewRepair;
+  const recoveringReview =
+    recoveringCommitted || (record.phase === "review" && !resumingReviewRepair);
   const refreshFeedbackFromGitHub = async () => {
     const lookup = {
       cwd: project.repository.path,
@@ -586,8 +592,11 @@ export async function runTaskSessionFeedbackCycle(
     return (await finishNoOp()) ? "remediated" : "idle";
   if (
     recoveringReview &&
-    (record.reviewRepair?.status !== "exhausted" ||
-      record.reviewRepair.finalReview?.verdict !== "fail")
+    (record.reviewRepair?.finalReview === undefined ||
+      (recoveringCommitted
+        ? !["passed", "exhausted"].includes(record.reviewRepair.status)
+        : record.reviewRepair.status !== "exhausted" ||
+          record.reviewRepair.finalReview.verdict !== "fail"))
   )
     throw new Error("Feedback review checkpoint is not eligible for exhausted-review recovery");
   const storedPlan = planStore.read(card.id);
@@ -846,8 +855,9 @@ export async function runTaskSessionFeedbackCycle(
       record.feedbackRemediation.status !== "changed" ||
       record.feedbackRecoveryAttemptEventId !== operationId ||
       (await git.getCurrentBranch(worktreePath)) !== record.expectedBranch ||
-      (await git.getHeadSha(worktreePath)) !== observation.headSha ||
-      (await git.getStatus(worktreePath)).trim().length === 0 ||
+      (await git.getHeadSha(worktreePath)) !==
+        (options.recoveredCommitSha ?? observation.headSha) ||
+      ((await git.getStatus(worktreePath)).trim().length === 0) !== recoveringCommitted ||
       (await getTaskSessionSourceSnapshotIdentity(git, worktreePath)) !==
         record.reviewRepair?.finalReview?.reviewedContentIdentity
     ) {
@@ -981,7 +991,9 @@ export async function runTaskSessionFeedbackCycle(
         quality = { validation, coverage };
         finalReview = { review: record.reviewRepair!.finalReview! };
         cardLog.event(
-          "Resuming failed feedback review with preserved implementation and exhausted review",
+          recoveringCommitted
+            ? "Resuming feedback publication with the original verified commit"
+            : "Resuming failed feedback review with preserved implementation and exhausted review",
         );
       } else {
         if (!resumingReviewRepair) {
@@ -1344,36 +1356,37 @@ export async function runTaskSessionFeedbackCycle(
       throw new Error("Feedback publication evidence does not match the current source");
     }
     let commitMessage = "fix(feedback): address requested changes";
-    try {
-      commitMessage = await runTaskSessionCommitMessage({
-        project,
-        card,
-        operationKey: record.operationKey,
-        commitIntentId: operationId,
-        operationId: `${operationId}:commit-message`,
-        worktreePath,
-        taskRecordStore: taskStore,
-        git,
-        openCode,
-        runOptions: {
-          model: project.opencode.commit.model,
-          variant: project.opencode.commit.variant,
-          timeoutMilliseconds: project.opencode.timeoutMinutes * 60_000,
-          signal,
-          sessionLogPath: getSessionLogPath(project.id, card.id),
-          sessionLabel: "Task-session feedback commit message",
-        },
-      });
-    } catch (error) {
-      if (signal.aborted) throw error;
-      if (
-        !(error instanceof CommitMessageAdviceUnavailableError) ||
-        findPrimaryRecoveryError(error) !== undefined ||
-        error instanceof CommitMessageRecoveryBlockedError
-      )
-        throw error;
-      cardLog.warn("Feedback commit-message generation unavailable; using deterministic message");
-    }
+    if (!recoveringCommitted)
+      try {
+        commitMessage = await runTaskSessionCommitMessage({
+          project,
+          card,
+          operationKey: record.operationKey,
+          commitIntentId: operationId,
+          operationId: `${operationId}:commit-message`,
+          worktreePath,
+          taskRecordStore: taskStore,
+          git,
+          openCode,
+          runOptions: {
+            model: project.opencode.commit.model,
+            variant: project.opencode.commit.variant,
+            timeoutMilliseconds: project.opencode.timeoutMinutes * 60_000,
+            signal,
+            sessionLogPath: getSessionLogPath(project.id, card.id),
+            sessionLabel: "Task-session feedback commit message",
+          },
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (
+          !(error instanceof CommitMessageAdviceUnavailableError) ||
+          findPrimaryRecoveryError(error) !== undefined ||
+          error instanceof CommitMessageRecoveryBlockedError
+        )
+          throw error;
+        cardLog.warn("Feedback commit-message generation unavailable; using deterministic message");
+      }
     let latest = taskStore.read(card.id);
     if (latest === null || (latest.phase !== "review" && latest.phase !== "publication"))
       throw new Error("Task state changed before feedback publication");
@@ -1411,6 +1424,9 @@ export async function runTaskSessionFeedbackCycle(
       branch: record.expectedBranch!,
       expectedExistingPullRequestUrl: record.pullRequest!.url,
       commitMessage,
+      ...(options.recoveredCommitSha === undefined
+        ? {}
+        : { recoveredCommitSha: options.recoveredCommitSha }),
       reviewResult:
         finalReview.review === null ? "Unavailable" : reviewPassed ? "Passed" : "Failed",
       remediationResult: "Human feedback: available corrections published for review.",

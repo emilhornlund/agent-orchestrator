@@ -1639,6 +1639,57 @@ describe("reconcileTaskSession", () => {
     expect(hasDueTaskSessionRecoveryWait({ ...run, checkpoint: "implementation" })).toBe(false);
   });
 
+  it("rechecks the retained committed feedback publication on its paced deadline", () => {
+    const f = fixture("attention-required");
+    const headSha = "a".repeat(40);
+    const operationId = `feedback:${headSha}:original`;
+    const task = {
+      ...f.store.read("card")!,
+      recoveryAttentionReason:
+        "Partially published task has no unambiguous trusted commit/remote state",
+      pullRequest: { number: 1, url: "https://github.com/o/r/pull/1", headSha },
+      feedbackRemediation: {
+        operationId,
+        status: "changed",
+        headSha,
+        ledgerRevision: 1,
+        feedbackIds: ["review:1"],
+      },
+    };
+    const retryAt = "2026-10-24T09:00:01.000Z";
+    const run = {
+      lifecycle: "waiting",
+      checkpoint: "publication",
+      publicationState: "open",
+      cardId: "card",
+      wait: { reason: "task-attention-required" },
+      compatibility: {
+        "task-execution-card": task,
+        "legacy-published-feedback-recovery-v1": {
+          reason: "Unavailable",
+          retryAt,
+          taskRevision: task.revision,
+        },
+      },
+    } as unknown as RunRecord;
+    expect(hasDueTaskSessionRecoveryWait(run, Date.parse(retryAt) - 1)).toBe(false);
+    expect(hasDueTaskSessionRecoveryWait(run, Date.parse(retryAt))).toBe(true);
+    expect(
+      hasDueTaskSessionRecoveryWait({ ...run, checkpoint: "review" }, Date.parse(retryAt)),
+    ).toBe(false);
+    expect(
+      hasDueTaskSessionRecoveryWait(
+        {
+          ...run,
+          compatibility: {
+            "task-execution-card": { ...task, feedbackRecoveryAttemptEventId: operationId },
+          },
+        },
+        Date.parse(retryAt),
+      ),
+    ).toBe(false);
+  });
+
   it("lets the worker reconcile an unpublished pending terminal failure instead of abandoning its Working card", () => {
     const f = fixture("attention-required");
     const task = {

@@ -13,6 +13,7 @@ import {
 import {
   clearPendingCommitState,
   readPendingCommitState,
+  readTrustedCommitState,
   writePendingCommitState,
   writeTrustedCommitState,
 } from "./trusted-commit-state.js";
@@ -40,6 +41,7 @@ export interface PublishTaskSessionCardOptions extends Omit<
 > {
   git: GitClient;
   commitMessage: string;
+  recoveredCommitSha?: string;
   initialEvidence: VerifiedPublicationDecisionInput;
   verifyPreparedContent: () => Promise<VerifiedPublicationDecisionInput>;
   exhaustedReview?: ImplementationReviewResult;
@@ -257,65 +259,75 @@ export async function publishTaskSessionCard(
   const headBefore = await options.git.getHeadSha(options.worktreePath);
   if (readPendingCommitState(options.project, options.card.id) !== null)
     throw new Error("Unresolved pending task commit intent requires recovery");
-  writePendingCommitState(options.project, options.card.id, {
-    version: 1,
-    kind: "pending-commit",
-    projectId: options.project.id,
-    cardId: options.card.id,
-    taskBranch: options.branch,
-    defaultBranch: options.project.repository.defaultBranch,
-    parentSha: headBefore,
-  });
-  const temporaryDirectory = fs.mkdtempSync(
-    path.join(os.tmpdir(), "agent-orchestrator-task-session-commit-"),
-  );
-  const messagePath = path.join(temporaryDirectory, "message");
-  let commitSha: string;
-
-  try {
-    fs.writeFileSync(messagePath, options.commitMessage, {
-      encoding: "utf8",
-      mode: 0o600,
+  let commitSha = options.recoveredCommitSha;
+  if (commitSha !== undefined) {
+    if (
+      !ProjectRunAuthority.current(options.project.id) ||
+      options.expectedExistingPullRequestUrl === undefined ||
+      headBefore !== commitSha ||
+      readTrustedCommitState(options.project, options.card.id)?.commitSha !== commitSha
+    )
+      throw new Error("Recovered feedback commit no longer matches the trusted worktree");
+    await assertScopedPostCommitWorktree(scopedOptions);
+  } else {
+    writePendingCommitState(options.project, options.card.id, {
+      version: 1,
+      kind: "pending-commit",
+      projectId: options.project.id,
+      cardId: options.card.id,
+      taskBranch: options.branch,
+      defaultBranch: options.project.repository.defaultBranch,
+      parentSha: headBefore,
     });
-    await options.git.stageAllExcept(
-      options.worktreePath,
-      setupDisposition?.exclude.map((file) => file.path) ?? [],
+    const temporaryDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), "agent-orchestrator-task-session-commit-"),
     );
-    await options.git.commit(
+    const messagePath = path.join(temporaryDirectory, "message");
+    try {
+      fs.writeFileSync(messagePath, options.commitMessage, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+      await options.git.stageAllExcept(
+        options.worktreePath,
+        setupDisposition?.exclude.map((file) => file.path) ?? [],
+      );
+      await options.git.commit(
+        options.worktreePath,
+        messagePath,
+        options.project.repository.gitIdentity,
+      );
+      commitSha = await options.git.getHeadSha(options.worktreePath);
+    } finally {
+      fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+
+    if (commitSha === headBefore) {
+      throw new Error("Task-session commit did not advance HEAD");
+    }
+
+    const commitCount = await options.git.getCommitCountBetween(
       options.worktreePath,
-      messagePath,
-      options.project.repository.gitIdentity,
+      headBefore,
+      commitSha,
     );
-    commitSha = await options.git.getHeadSha(options.worktreePath);
-  } finally {
-    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    if (commitCount !== 1) {
+      throw new Error(`Expected exactly one task-session commit, found ${commitCount}`);
+    }
+    await assertScopedPostCommitWorktree(scopedOptions);
+
+    writeTrustedCommitState(options.project, options.card.id, {
+      version: 1,
+      kind: "trusted-commit",
+      projectId: options.project.id,
+      cardId: options.card.id,
+      taskBranch: options.branch,
+      defaultBranch: options.project.repository.defaultBranch,
+      commitSha,
+    });
+
+    clearPendingCommitState(options.project, options.card.id);
   }
-
-  if (commitSha === headBefore) {
-    throw new Error("Task-session commit did not advance HEAD");
-  }
-
-  const commitCount = await options.git.getCommitCountBetween(
-    options.worktreePath,
-    headBefore,
-    commitSha,
-  );
-  if (commitCount !== 1) {
-    throw new Error(`Expected exactly one task-session commit, found ${commitCount}`);
-  }
-  await assertScopedPostCommitWorktree(scopedOptions);
-
-  writeTrustedCommitState(options.project, options.card.id, {
-    version: 1,
-    kind: "trusted-commit",
-    projectId: options.project.id,
-    cardId: options.card.id,
-    taskBranch: options.branch,
-    defaultBranch: options.project.repository.defaultBranch,
-    commitSha,
-  });
-
-  clearPendingCommitState(options.project, options.card.id);
 
   await publishCard({
     ...options,
@@ -324,6 +336,8 @@ export async function publishTaskSessionCard(
       await assertScopedPostCommitWorktree(scopedOptions);
       const preparedEvidence = await options.verifyPreparedContent();
       const preparedHead = await options.git.getHeadSha(options.worktreePath);
+      if (options.recoveredCommitSha !== undefined && preparedHead !== options.recoveredCommitSha)
+        throw new Error("Recovered feedback commit changed during publication preparation");
       await assertScopedPostCommitWorktree(scopedOptions);
       const preparedReviewPublication = options.getPreparedReviewPublication?.();
       const allowStaleExhaustedReview =

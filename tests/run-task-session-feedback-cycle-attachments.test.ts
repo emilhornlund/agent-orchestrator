@@ -404,106 +404,128 @@ describe("Human Review attachment preparation", () => {
     expect(f.common.mutationQueue.list()).toEqual([]);
   });
 
-  it("resumes a failed review handoff with its already verified feedback before publication", async () => {
-    const f = fixture();
-    const { card, project, taskStore, ledgerStore, mutationQueue, worktreePath, openCode } =
-      f.common;
-    const observation = {
-      ...f.observation,
-      conversationComments: [
-        {
-          id: 10,
-          author: "human",
-          body: "Please fix this",
-          createdAt: "2026-10-24T09:00:00.000Z",
-          updatedAt: null,
+  it.each(["review", "publication"] as const)(
+    "resumes the original already verified feedback round from %s",
+    async (phase) => {
+      const f = fixture();
+      const { card, project, taskStore, ledgerStore, mutationQueue, worktreePath, openCode } =
+        f.common;
+      const observation = {
+        ...f.observation,
+        conversationComments: [
+          {
+            id: 10,
+            author: "human",
+            body: "Please fix this",
+            createdAt: "2026-10-24T09:00:00.000Z",
+            updatedAt: null,
+          },
+        ],
+      } as never;
+      await refreshCurrentTaskFeedback({ ...f.common, cardId: card.id, observation });
+      const ledger = ledgerStore.read(card.id)!;
+      expect(ledger.entries).toMatchObject([{ id: "10", actionability: "actionable" }]);
+      const operationId = feedbackOperationId(f.observation.headSha, ledger.entries);
+      const recoveredCommitSha = phase === "publication" ? "b".repeat(40) : undefined;
+      ledgerStore.compareAndSwap(card.id, ledger.revision, {
+        ...ledger,
+        revision: ledger.revision + 1,
+        updatedAt: new Date().toISOString(),
+        entries: ledger.entries.map((entry) => ({
+          ...entry,
+          status: "verified",
+          resolution: "verified-fixed",
+          verificationEvidence: ["The working correction addresses the request"],
+        })),
+      });
+      mutationQueue.enqueue({
+        eventId: operationId,
+        operationKey: operationId,
+        projectId: project.id,
+        cardId: card.id,
+        kind: "feedback",
+        enqueuedAt: ledger.updatedAt,
+      });
+      mutationQueue.claimForRecovery(operationId);
+      mutationQueue.fail(operationId);
+      fs.mkdirSync(worktreePath, { recursive: true });
+      const git = {
+        getCurrentBranch: async () => "agent/card",
+        getHeadSha: async () => recoveredCommitSha ?? f.observation.headSha,
+        getStatus: async () => (recoveredCommitSha === undefined ? " M src.ts" : ""),
+        getHeadTrackedFiles: async () => [],
+        getIndexEntries: async () => "",
+        getUntrackedFiles: async () => [],
+      };
+      const contentIdentity = await getTaskSessionSourceSnapshotIdentity(git, worktreePath);
+      const prior = taskStore.read(card.id)!;
+      taskStore.compareAndSwap(card.id, prior.revision, {
+        ...prior,
+        phase,
+        revision: prior.revision + 1,
+        updatedAt: new Date().toISOString(),
+        feedbackRecoveryAttemptEventId: operationId,
+        feedbackRemediation: {
+          operationId,
+          status: "changed",
+          headSha: f.observation.headSha,
+          ledgerRevision: ledger.revision,
+          feedbackIds: ledger.entries.map(({ kind, id }) => `${kind}:${id}`),
         },
-      ],
-    } as never;
-    await refreshCurrentTaskFeedback({ ...f.common, cardId: card.id, observation });
-    const ledger = ledgerStore.read(card.id)!;
-    expect(ledger.entries).toMatchObject([{ id: "10", actionability: "actionable" }]);
-    const operationId = feedbackOperationId(f.observation.headSha, ledger.entries);
-    ledgerStore.compareAndSwap(card.id, ledger.revision, {
-      ...ledger,
-      revision: ledger.revision + 1,
-      updatedAt: new Date().toISOString(),
-      entries: ledger.entries.map((entry) => ({
-        ...entry,
-        status: "verified",
-        resolution: "verified-fixed",
-        verificationEvidence: ["The working correction addresses the request"],
-      })),
-    });
-    mutationQueue.enqueue({
-      eventId: operationId,
-      operationKey: operationId,
-      projectId: project.id,
-      cardId: card.id,
-      kind: "feedback",
-      enqueuedAt: ledger.updatedAt,
-    });
-    mutationQueue.claimForRecovery(operationId);
-    mutationQueue.fail(operationId);
-    fs.mkdirSync(worktreePath, { recursive: true });
-    const git = {
-      getCurrentBranch: async () => "agent/card",
-      getHeadSha: async () => f.observation.headSha,
-      getStatus: async () => " M src.ts",
-      getHeadTrackedFiles: async () => [],
-      getIndexEntries: async () => "",
-      getUntrackedFiles: async () => [],
-    };
-    const contentIdentity = await getTaskSessionSourceSnapshotIdentity(git, worktreePath);
-    const prior = taskStore.read(card.id)!;
-    taskStore.compareAndSwap(card.id, prior.revision, {
-      ...prior,
-      phase: "review",
-      revision: prior.revision + 1,
-      updatedAt: new Date().toISOString(),
-      feedbackRecoveryAttemptEventId: operationId,
-      feedbackRemediation: {
-        operationId,
-        status: "changed",
-        headSha: f.observation.headSha,
-        ledgerRevision: ledger.revision,
-        feedbackIds: ledger.entries.map(({ kind, id }) => `${kind}:${id}`),
-      },
-      reviewRepair: {
-        cycleId: `${prior.operationKey}:feedback:${operationId}`,
-        status: "exhausted",
-        stopReason: "attempt-limit",
-        finalReview: {
-          version: 1,
-          projectId: project.id,
-          cardId: card.id,
-          verdict: "fail",
-          blockingFindings: [
-            { kind: "defect", summary: "Advisory finding", detail: "An unrelated concern remains" },
-          ],
-          requirementAssessments: [],
-          reviewedContentIdentity: contentIdentity,
+        reviewRepair: {
+          cycleId: `${prior.operationKey}:feedback:${operationId}`,
+          status: "exhausted",
+          stopReason: "attempt-limit",
+          finalReview: {
+            version: 1,
+            projectId: project.id,
+            cardId: card.id,
+            verdict: "fail",
+            blockingFindings: [
+              {
+                kind: "defect",
+                summary: "Advisory finding",
+                detail: "An unrelated concern remains",
+              },
+            ],
+            requirementAssessments: [],
+            reviewedContentIdentity: contentIdentity,
+          },
         },
-      },
-    });
-    const stopAtPreparation = new Error("stop at resumed attachment preparation");
-    const prepareAttachmentContext = vi.fn(async () => {
-      throw stopAtPreparation;
-    });
-    const dispatch = vi.spyOn(openCode, "run");
-    await expect(
-      runTaskSessionFeedbackCycle({
-        ...f.common,
-        card: { ...card, idList: "working" },
-        git: git as never,
-        observation,
-        prepareAttachmentContext,
-      }),
-    ).rejects.toBe(stopAtPreparation);
-    expect(prepareAttachmentContext).toHaveBeenCalledOnce();
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(mutationQueue.getActive()?.eventId).toBe(operationId);
-  });
+      });
+      const stopAtPreparation = new Error("stop at resumed attachment preparation");
+      const prepareAttachmentContext = vi.fn(async () => {
+        throw stopAtPreparation;
+      });
+      const dispatch = vi.spyOn(openCode, "run");
+      if (recoveredCommitSha !== undefined) {
+        await expect(
+          runTaskSessionFeedbackCycle({
+            ...f.common,
+            card: { ...card, idList: "working" },
+            git: { ...git, getHeadSha: async () => "c".repeat(40) } as never,
+            observation,
+            recoveredCommitSha,
+            prepareAttachmentContext,
+          }),
+        ).rejects.toThrow("lacks verified queue, branch, PR head or source evidence");
+        expect(prepareAttachmentContext).not.toHaveBeenCalled();
+      }
+      await expect(
+        runTaskSessionFeedbackCycle({
+          ...f.common,
+          card: { ...card, idList: "working" },
+          git: git as never,
+          observation,
+          ...(recoveredCommitSha === undefined ? {} : { recoveredCommitSha }),
+          prepareAttachmentContext,
+        }),
+      ).rejects.toBe(stopAtPreparation);
+      expect(prepareAttachmentContext).toHaveBeenCalledOnce();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(mutationQueue.getActive()?.eventId).toBe(operationId);
+    },
+  );
 
   it("refreshes attachments for actionable feedback before remediation", async () => {
     const f = fixture();
