@@ -575,6 +575,88 @@ export async function runTaskSessionReviewWithRepairs(
     throw new TaskSessionReviewRepairError("Invalid configured review repair limit");
   let record = options.store.read(options.cardId);
   assertOwner(record, options);
+
+  async function settleNoChange(
+    current: TaskExecutionRecord,
+    review: ImplementationReviewResult,
+  ): Promise<TaskSessionReviewRepairResult> {
+    const state = current.reviewRepair!;
+    const identity = review.reviewedContentIdentity;
+    const disputes = [
+      ...(state.findings ?? []).flatMap((finding) =>
+        finding.primaryDisposition ? [finding.primaryDisposition] : [],
+      ),
+      ...(state.requirementDispositions ?? []),
+    ].filter(
+      (item) =>
+        item.status === "disputed" &&
+        item.reviewedContentIdentity === identity &&
+        item.scopeRevision === review.scopeRevision &&
+        (item.evidence?.length ?? 0) > 0,
+    );
+    if (
+      state.stopReason === "no-change" &&
+      state.disputeAssessment === undefined &&
+      disputes.length > 0
+    ) {
+      // Reserve once for the entire correction episode before independent dispatch.
+      updateRecord(options.store, current, {
+        reviewRepair: {
+          ...state,
+          disputeAssessment: { reviewedContentIdentity: identity, status: "reserved" },
+        },
+      });
+      try {
+        const round = await options.runReview(state.findings ?? []);
+        if (
+          round.contentIdentity !== identity ||
+          round.review.reviewedContentIdentity !== identity ||
+          round.review.scopeRevision !== review.scopeRevision ||
+          (await options.getCurrentContentIdentity()) !== identity
+        )
+          throw new TaskSessionReviewRepairError(
+            "Dispute assessment refers to different source or scope",
+          );
+        const accepted = updateFindingLedger(
+          round.review,
+          identity,
+          state.findings ?? [],
+          state.cycleId,
+        );
+        const latest = options.store.read(options.cardId);
+        assertOwner(latest, options);
+        review = accepted.review;
+        current = updateRecord(options.store, latest, {
+          reviewRepair: {
+            ...state,
+            status: review.verdict === "pass" ? "passed" : "exhausted",
+            stopReason: review.verdict === "pass" ? undefined : "no-change",
+            finalReview: review,
+            findings: accepted.findings,
+            disputeAssessment: { reviewedContentIdentity: identity, status: "completed" },
+          },
+        });
+      } catch (error) {
+        if (!(error instanceof TaskSessionReviewUnavailableError)) throw error;
+        if ((await options.getCurrentContentIdentity()) !== identity) throw error;
+        const latest = options.store.read(options.cardId);
+        assertOwner(latest, options);
+        current = updateRecord(options.store, latest, {
+          reviewRepair: {
+            ...state,
+            disputeAssessment: { reviewedContentIdentity: identity, status: "inconclusive" },
+          },
+        });
+      }
+    }
+    // A retained reservation after interruption cannot authorize another adjudication.
+    return {
+      review,
+      contentIdentity: identity,
+      attempts: current.retryCounters.review,
+      record: current,
+    };
+  }
   const cycleId =
     record.reviewRepair?.activePrimaryOperation !== undefined
       ? record.reviewRepair.cycleId
@@ -659,6 +741,7 @@ export async function runTaskSessionReviewWithRepairs(
         blockingFindingIds: boundedIds(previous.blockingFindings.map(({ id }) => id ?? "unknown")),
         ...qualityDiagnostic(record),
       });
+      if (record.reviewRepair.stopReason === "no-change") return settleNoChange(record, previous);
       return {
         review: previous,
         contentIdentity,
@@ -786,12 +869,7 @@ export async function runTaskSessionReviewWithRepairs(
             retainedReview.blockingFindings.map(({ id }) => id ?? "unknown"),
           ),
         });
-        return {
-          review: retainedReview,
-          contentIdentity: completed.contentIdentity,
-          attempts: record.retryCounters.review,
-          record,
-        };
+        return settleNoChange(record, retainedReview);
       }
       continue;
     }
@@ -993,12 +1071,7 @@ export async function runTaskSessionReviewWithRepairs(
             ledger.review.blockingFindings.map(({ id }) => id ?? "unknown"),
           ),
         });
-        return {
-          review: ledger.review,
-          contentIdentity: afterRepairIdentity,
-          attempts: record.retryCounters.review,
-          record,
-        };
+        return settleNoChange(record, ledger.review);
       }
     } catch (error) {
       const primaryRecoveryError = findPrimaryRecoveryError(error);

@@ -524,6 +524,12 @@ const reviewRepairSchema = z.strictObject({
     .optional(),
   maxAttempts: z.number().int().nonnegative().safe().optional(),
   finalReview: implementationReviewResultSchema.optional(),
+  disputeAssessment: z
+    .strictObject({
+      reviewedContentIdentity: taskSessionContentIdentity,
+      status: z.enum(["reserved", "completed", "inconclusive"]),
+    })
+    .optional(),
   findings: z
     .array(
       z.strictObject({

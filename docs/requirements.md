@@ -210,6 +210,9 @@ the final outcome.
   disputed, and verification-needed outcomes. A writer's claim does not establish resolution.
 - Retain evidence-linked findings through later correction cycles. A moved line or renamed finding
   does not alone create a new issue or reopen a resolved one.
+- An evidence-backed dispute may receive one independent read-only assessment per review correction
+  episode. Reserve it durably; restart does not authorize another assessment. Preserve unresolved or
+  uncertain findings without another unchanged source repair.
 - Validation failures and independent AI review findings have separate configurable
   improvement-attempt limits. These steps provide information to the agent, which decides what
   feedback to act on. Relevant checks may be rerun to report the latest results.

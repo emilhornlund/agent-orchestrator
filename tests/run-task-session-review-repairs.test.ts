@@ -1073,6 +1073,58 @@ describe("runTaskSessionReviewWithRepairs", () => {
     expect(repair).toHaveBeenCalledOnce();
   });
 
+  it("independently adjudicates an evidence-backed dispute once without another source repair", async () => {
+    const f = fixture();
+    const review = vi.fn<Parameters<typeof runTaskSessionReviewWithRepairs>[0]["runReview"]>();
+    review.mockResolvedValueOnce({ review: f.makeReview("fail"), contentIdentity: f.identity });
+    review.mockImplementationOnce(async (prior) => ({
+      review: {
+        ...f.makeReview("pass"),
+        previousFindingAssessments: prior.map(({ id }) => ({ findingId: id, status: "resolved" })),
+      },
+      contentIdentity: f.identity,
+    }));
+    const repair = vi.fn(async (failed: ImplementationReviewResult) => ({
+      version: 1 as const,
+      findingDispositions: failed.blockingFindings.map(({ id }) => ({
+        findingId: id!,
+        status: "disputed" as const,
+        evidence: ["Existing task regression fixture"],
+        rationale:
+          "The behavior matches the authorized requirement, not the suggested alternate design.",
+      })),
+      requirementDispositions: failed.requirementAssessments
+        .filter(({ status }) => status === "unsatisfied")
+        .map(({ requirementId }) => ({
+          requirementId,
+          status: "disputed" as const,
+          evidence: ["Existing task regression fixture"],
+          rationale: "The authorized behavior is implemented.",
+        })),
+    }));
+    const run = () =>
+      runTaskSessionReviewWithRepairs({
+        store: f.store,
+        maxAttempts: 2,
+        projectId: "project",
+        cardId: "card",
+        operationKey: "operation",
+        expectedPrimarySessionId: "primary-session",
+        runReview: review,
+        repair,
+        rerunQuality: async () => {},
+        getCurrentContentIdentity: async () => f.identity,
+      });
+    await expect(run()).resolves.toMatchObject({
+      review: { verdict: "pass" },
+      attempts: 1,
+      record: { reviewRepair: { disputeAssessment: { status: "completed" } } },
+    });
+    await run();
+    expect(repair).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledTimes(2);
+  });
+
   it("continues after a primary stop request and a failed independent review until the budget is exhausted", async () => {
     const f = fixture();
     let reviews = 0;

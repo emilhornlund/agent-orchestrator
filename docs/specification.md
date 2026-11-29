@@ -479,6 +479,9 @@ counts.
   blocked, and disputed states must not be promoted to resolution by a writer's assertion.
 - Anchored material finding identities survive wording and line changes across correction cycles
   within an attempt. Reopening a resolved finding requires fresh current-source evidence.
+- An unchanged source repair can trigger at most one reserved independent dispute assessment for
+  that episode, bound to the same source and scope. An interrupted or inconclusive assessment
+  retains the negative evidence; unsupported writer assertions never clear it.
 - Exhaustion leads toward publishing the available implementation, not to `Failed` solely because
   quality findings remain.
 - Logs distinguish a negative verdict from review execution or parsing failures, summarize

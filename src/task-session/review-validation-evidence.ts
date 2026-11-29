@@ -3,6 +3,10 @@ import { sanitizeControlledText } from "../security/redact-secrets.js";
 import type { TaskSessionValidationResult } from "./run-task-session-validation.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
 import type { TaskExecutionStore } from "./task-execution-store.js";
+import {
+  hasMaterialReviewFindings,
+  type ImplementationReviewResult,
+} from "./implementation-review-result.js";
 
 const toolResult = z.object({
   type: z.literal("tool_use"),
@@ -63,6 +67,41 @@ export function confirmsExactInvocation(
     result.contentIdentity === expected.contentIdentity &&
     result.environmentIdentity === expected.environmentIdentity
   );
+}
+
+/** An exact, current invocation can settle an unlinked check gap. It does not
+ * establish an unverified implementation criterion or dismiss a material defect. */
+export function reconcileObservedCheckGaps(
+  review: ImplementationReviewResult,
+  liveChecks: readonly TaskSessionValidationResult[],
+): ImplementationReviewResult {
+  const before = review.verificationGaps;
+  if (!before?.length) return review;
+  const remaining = before.filter(
+    (gap) =>
+      gap.command === undefined ||
+      gap.requirementId !== undefined ||
+      !liveChecks.some(
+        (result) =>
+          result.environmentIdentity !== undefined &&
+          confirmsExactInvocation(result, {
+            command: gap.command!,
+            contentIdentity: review.reviewedContentIdentity,
+            environmentIdentity: result.environmentIdentity,
+          }),
+      ),
+  );
+  if (remaining.length === before.length) return review;
+  return {
+    ...review,
+    verificationGaps: remaining,
+    verdict:
+      hasMaterialReviewFindings(review) ||
+      remaining.some((gap) => gap.required) ||
+      review.requirementAssessments.some((assessment) => assessment.status !== "satisfied")
+        ? "fail"
+        : "pass",
+  };
 }
 
 export function describeReviewValidationEvidence(options: {

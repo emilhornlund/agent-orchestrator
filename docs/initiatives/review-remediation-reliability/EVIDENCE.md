@@ -1,5 +1,12 @@
 # Verification evidence
 
+## Task 11, 2026-11-29
+
+On `0b4babb` plus task 11 changes, 39 focused repair/routing/evidence tests and typecheck passed. A
+supported source-identical dispute uses one independent decision and one original repair across
+restart; a legacy dismissal alone still ends without another assessment. Exact observed proof can
+resolve unlinked check gaps using the deterministic adapter wired in task 12.
+
 ## Task 10, 2026-11-29
 
 On `e799739` plus task 10 changes: 85 scope-compatible review, repair and persistence tests passed;
