@@ -1,5 +1,42 @@
 # Verification evidence
 
+## Final candidate and deterministic gate, 2026-11-29
+
+- Product revision `0b0feb5`: `yarn validate` exit 0 (204 files, 3371 tests) and `yarn build`
+  exit 0. Full log: `/tmp/opencode/review-reliability-0b0feb5-final-validate.log`. The focused
+  replay of feedback dispatch, PR readback and recovery passed 93 tests. The full suite also covers
+  oversized OpenCode prompts, lost results, exact-head CI and terminal task outcomes in controlled
+  fixtures.
+- Isolated candidate `65890c9c6ae5`, image `a63743180f38`, was rebuilt from `0b0feb5` with
+  `yarn local up` exit 0. Recovery/readback/scope source hashes match the detached checkout. At
+  15:37:57Z it recovered original trusted feedback commit `70502fef8d2e` on #280 and resumed the
+  existing operation. Publication and replies require exact Git and GitHub readback.
+- Recovered round: candidate logged that `70502fef8d2e` was already pushed; two push receipts
+  remained (initial and first correction), with no repeat. At 15:46:03Z the card returned to Human
+  Review with exact-head CI and passing fresh local validation. The two review-body asks and the
+  conversation request were verified; the original inline replacement remained unresolved rather
+  than falsely reported as fixed. The first review summary reply is `7258359759`.
+- Second request `6103601819` on `70502fef8d2e` explicitly replaced the original introductory
+  sentence. The final candidate's independent source review marked the task criterion satisfied with
+  **zero material findings**. It retained one required validation-evidence gap after the target
+  repository's integration test failed and stopped at **zero** source repairs. Independent
+  verification of the actual requested correction returned `verified-fixed` on the prepared source;
+  publication/CI readback follows.
+- The second round published `e6a1ff6e1ac0f131138c08ad5adf4a7ff000733a` to the same #280 branch and
+  returned to Human Review at 16:03:31Z. GitHub's diff contains the replacement sentence and both
+  earlier Evidence sentences. The ledger records `verified-fixed` and published reply `7258591662`.
+  Exactly three push receipts exist: initial, first correction, and second correction. The old
+  inline request became outdated and inactive, not falsely verified or programmatically resolved.
+  The current PR remained draft with failed local validation and the explicitly disclosed
+  required-verification gap. Exact-head GitHub Actions
+  [Validate](https://github.com/emilhornlund/agent-orchestrator/actions/runs/46281817944/job/141405492188)
+  subsequently passed. That did not replace the recorded failed local invocation.
+- Cleanup: #280 was closed unmerged at 16:12:45Z after exact-head CI, all replies and the idle queue
+  were verified. The worker confirmed `closed-unmerged`, terminal sync `verified`, resource cleanup
+  `removed`, and no active event. Trello returned the card to Backlog before it was archived.
+  `yarn local down` stopped the isolated candidate while the original Klurigo worker remained
+  running. Qualification volumes and logs are retained.
+
 ## Task 18, live regression follow-up (2026-11-29)
 
 Phase 5 passed `yarn validate` and `yarn build` on `d46d674` (203 files, 3369 tests). On live #280

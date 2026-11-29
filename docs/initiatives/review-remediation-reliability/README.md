@@ -1,5 +1,9 @@
 # Review and remediation reliability
 
+See [Qualification assessment](ASSESSMENT.md) for the implemented candidate and observed outcomes.
+
+See [Qualification assessment](ASSESSMENT.md) for the implemented candidate and observed outcomes.
+
 This initiative starts from zero implementation progress. The attached roadmap is prepared work, not
 an existing feature or a claim that the repository already contains these files.
 
