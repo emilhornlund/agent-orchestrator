@@ -2,6 +2,7 @@ import type { FeedbackLedgerEntry } from "../task-session/feedback-ledger.js";
 import type { TaskPlan } from "../task-session/task-plan.js";
 import type { TrelloCard } from "../trello/trello-client.js";
 import { taskSessionRepositoryGuidance } from "./task-session-prompt-guidance.js";
+import { correctionTaskCard, verifiedFeedbackScopeLines } from "./task-scope-prompt.js";
 
 export function buildTaskSessionFeedbackVerificationPrompt(input: {
   projectId: string;
@@ -20,15 +21,17 @@ export function buildTaskSessionFeedbackVerificationPrompt(input: {
   ) {
     throw new Error("Feedback verification plan does not match task identity");
   }
+  const card = correctionTaskCard(input.projectId, input.card);
   return [
     "Independently verify each actionable human PR feedback item against the current implementation.",
     "You are read-only. Do not modify files, run Git/GitHub commands, reply to comments, or resolve threads.",
     `Task identity: ${JSON.stringify({ projectId: input.projectId, cardId: input.card.id })}`,
     `Current PR head: ${input.currentHeadSha}`,
     `Reviewed source identity: ${input.contentIdentity}`,
-    `Task title: ${JSON.stringify(input.card.name)}`,
+    `Task title: ${JSON.stringify(card.name)}`,
     "Original task:",
-    input.card.desc,
+    card.desc,
+    ...verifiedFeedbackScopeLines(input.projectId, card.id),
     "Advisory task plan:",
     input.approvedPlan === undefined
       ? "No usable plan was available. Assess feedback against the original task, attachments, and repository evidence."

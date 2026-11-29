@@ -1,5 +1,13 @@
 # Decisions
 
+## D03 — Scope clarifications use classified GitHub evidence
+
+In #785 the scope was refined by explicit human review text, then omitted from nested repair. Rather
+than adding a second feedback store, task 03 binds typed scope effects to literal excerpts in the
+existing ledger. A later vote need not rescind a narrow clarification; explicit revision-bound
+withdrawal can. Preserve the original Trello text and use acceptance only as a scope decision, never
+as source proof. This clarifies `REQ-HR-002` without widening tools or changing CI.
+
 ## D01 — Literal task scope (task 01, 2026-11-29)
 
 The claim now retains one literal criterion, `CARD`, with provenance pointing to the original card

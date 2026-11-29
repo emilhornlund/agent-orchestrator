@@ -536,6 +536,10 @@ Requested changes must be processed on the existing task branch and published to
 - Bounded advisory validation and independent AI verification can inform corrections but cannot veto
   publication.
 - After the cycle, the card returns to `Human Review` with remaining issues reported accurately.
+- Scope effects are tied to an exact quotation and verified human feedback revision. Independent
+  review, nested review/validation/CI repair, and human verification share this context across
+  restart. Explicit partial acceptance and withdrawal do not fabricate fulfillment evidence or
+  expand the operation's execution permissions.
 
 ### REQ-HR-003 — Preserve feedback arriving during execution
 

@@ -2,6 +2,7 @@ import { ZodError } from "zod";
 
 import type { ProjectConfig } from "../config/config.js";
 import { getSessionLogPath } from "../logging/session-log.js";
+import { verifiedFeedbackScopeLines } from "../opencode/task-scope-prompt.js";
 import type { OpenCodeClient } from "../opencode/opencode-client.js";
 import type { TrelloCard } from "../trello/trello-client.js";
 import {
@@ -51,6 +52,7 @@ export async function runPrMaintenanceReview(
     "Independently review the prepared implementation after target synchronization against each task requirement. This is a READ-ONLY advisory review: never edit files or perform Git/GitHub actions. Negative or unavailable checks do not veto publishing safe changes.",
     "Inspect current repository source and tests, not .git internal paths.",
     `Task: ${JSON.stringify({ name: options.card.name, description: options.card.desc })}`,
+    ...verifiedFeedbackScopeLines(options.project.id, options.card.id),
     `Prepared commit: ${options.preparedHead}`,
     `Approved requirements: ${JSON.stringify(options.approvedRequirements)}`,
     `Committed file paths changed between pinned base and prepared head: ${JSON.stringify(options.changedFiles.split("\n").filter(Boolean))}`,

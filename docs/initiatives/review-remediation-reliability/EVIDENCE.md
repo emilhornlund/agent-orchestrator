@@ -1,5 +1,13 @@
 # Verification evidence
 
+## Task 03, 2026-11-29
+
+Task 03 candidate based on `ffb98c1`: focused scope, feedback classification, nested prompt,
+implementation review and feedback-cycle tests passed (5 files, 62 tests); `yarn typecheck` passed.
+The real RunStore fixture replays a narrow separator exception with an additive request and a
+partial acceptance, verifies identical nested repair input after reopening, and excludes an edited
+body with stale provenance. All applicable prompt builders use the shared ledger view.
+
 ## Task 02, 2026-11-29
 
 On the task 02 candidate based on `3b0a9aa`, 7 focused scope, planning, plan-review,

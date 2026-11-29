@@ -1,6 +1,15 @@
 import { z } from "zod";
 
 const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu);
+export const feedbackScopeEffectSchema = z.strictObject({
+  kind: z.enum(["clarification", "additive-request", "withdrawal", "acceptance"]),
+  quote: z
+    .string()
+    .min(1)
+    .max(4_000)
+    .refine((quote) => quote.trim().length > 0),
+});
+
 const feedbackEntrySchema = z.strictObject({
   kind: z.enum(["review", "inline-comment", "conversation-comment"]),
   id: z
@@ -27,6 +36,7 @@ const feedbackEntrySchema = z.strictObject({
     .regex(/^[0-9a-f]{64}$/u)
     .optional(),
   requestRevision: z.number().int().nonnegative().safe().optional(),
+  scopeEffect: feedbackScopeEffectSchema.optional(),
   supersedes: z
     .array(
       z.strictObject({
@@ -69,6 +79,20 @@ const feedbackLedgerSchema = z
     const keys = new Set<string>();
     for (const [index, entry] of ledger.entries.entries()) {
       const key = `${entry.kind}:${entry.id}`;
+      if (
+        entry.scopeEffect &&
+        (!entry.body.includes(entry.scopeEffect.quote) ||
+          !entry.author ||
+          entry.sourceRevision === undefined ||
+          entry.requestRevision === undefined ||
+          entry.headSha === undefined)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entries", index, "scopeEffect"],
+          message: "Scope effect requires an exact quotation from revision-bound human feedback",
+        });
+      }
       if (keys.has(key)) {
         ctx.addIssue({
           code: "custom",
