@@ -13,6 +13,11 @@ import {
 import { assertOwnedTaskWorktreePath } from "./run-task-session-implementation.js";
 import { getTaskSessionSourceSnapshotIdentity } from "./source-snapshot.js";
 import {
+  collectReviewComparison,
+  renderReviewComparison,
+  type ReviewComparisonGit,
+} from "./review-comparison.js";
+import {
   decideHumanReviewPublication,
   type VerifiedPublicationDecisionInput,
 } from "./verified-publication-decision.js";
@@ -34,7 +39,8 @@ export interface RunTaskSessionFeedbackVerificationOptions {
     | "getIndexEntries"
     | "getUntrackedFiles"
     | "getDiff"
-  >;
+  > &
+    Partial<ReviewComparisonGit>;
   openCode: OpenCodeClient;
   runOptions: Omit<
     OpenCodeRunOptions,
@@ -85,17 +91,30 @@ export async function runTaskSessionFeedbackVerification(
       "Feedback verification PR head does not match the current task head",
     );
   }
-  const [stagedDiff, unstagedDiff] = await Promise.all([
-    options.git.getDiff(options.worktreePath, true),
-    options.git.getDiff(options.worktreePath),
-  ]);
+  const comparison = await collectReviewComparison({
+    git: options.git,
+    projectId: options.project.id,
+    cardId: options.card.id,
+    worktree: options.worktreePath,
+    contentIdentity: identity,
+  });
+  const currentDiff =
+    comparison.status === "available"
+      ? `Cumulative and task-attributed changes:\n${renderReviewComparison(options.project.id, comparison)}`
+      : [
+          "Cumulative comparison unavailable; current overlay only:",
+          ...(await Promise.all([
+            options.git.getDiff(options.worktreePath, true),
+            options.git.getDiff(options.worktreePath),
+          ])),
+        ].join("\n");
   const prompt = buildTaskSessionFeedbackVerificationPrompt({
     projectId: options.project.id,
     card: options.card,
     ...(options.approvedPlan === undefined ? {} : { approvedPlan: options.approvedPlan }),
     currentHeadSha: headSha,
     contentIdentity: identity,
-    currentDiff: ["Staged diff:", stagedDiff, "Unstaged diff:", unstagedDiff].join("\n"),
+    currentDiff,
     actionableFeedback: options.actionableFeedback,
     qualityEvidence: options.qualityEvidence,
   });

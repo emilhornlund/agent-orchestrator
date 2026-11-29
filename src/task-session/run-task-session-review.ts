@@ -36,10 +36,10 @@ import { getSessionLogPath } from "../logging/session-log.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
 import { readTaskScope, taskScopeCriterion } from "./task-scope.js";
 import {
-  observeTaskComparisonBase,
-  readOriginalTaskBaseline,
-  type TaskComparisonGit,
-} from "./task-baseline.js";
+  collectReviewComparison,
+  renderReviewComparison,
+  type ReviewComparisonGit,
+} from "./review-comparison.js";
 
 export class TaskSessionReviewError extends Error {
   constructor(
@@ -82,7 +82,7 @@ export interface RunTaskSessionReviewOptions {
     | "getUntrackedFiles"
     | "getDiff"
   > &
-    Partial<TaskComparisonGit>;
+    Partial<ReviewComparisonGit>;
   openCode: OpenCodeClient;
   validation: TaskSessionValidationResult;
   coverage: TaskSessionValidationResult | null;
@@ -284,27 +284,23 @@ export async function runTaskSessionReview(
     );
   }
 
-  const diff = await collectCurrentDiff(git, worktreePath);
-  const original = readOriginalTaskBaseline(project.id, card.id);
-  const baseline =
-    original && git.getCommitTreeSha && git.getRefSha && git.getMergeBases && git.isAncestor
-      ? await observeTaskComparisonBase({
-          original,
-          git: git as TaskComparisonGit,
-          worktree: worktreePath,
-        })
-      : {
-          status: "unavailable" as const,
-          reason: "No verified task-start comparison is available",
-        };
+  const comparison = await collectReviewComparison({
+    git,
+    projectId: project.id,
+    cardId: card.id,
+    worktree: worktreePath,
+    contentIdentity,
+  });
+  const diff =
+    comparison.status === "available" ? undefined : await collectCurrentDiff(git, worktreePath);
   const prompt = buildTaskSessionReviewPrompt({
     projectId: project.id,
     card,
     ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
     ...(scope === null ? {} : { scope }),
     contentIdentity,
-    diff,
-    baseline,
+    ...(diff === undefined ? {} : { diff }),
+    comparison: renderReviewComparison(project.id, comparison),
     validation,
     coverage,
     ...(previousFindings === undefined ? {} : { previousFindings }),

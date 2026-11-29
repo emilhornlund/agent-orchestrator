@@ -15,6 +15,11 @@ import { ProjectRunAuthority } from "../src/task-session/project-run-authority.j
 import type { RunRecord } from "../src/task-session/run-record.js";
 import { RunStore } from "../src/task-session/run-store.js";
 import {
+  collectReviewComparison,
+  renderReviewComparison,
+} from "../src/task-session/review-comparison.js";
+import { getTaskSessionSourceSnapshotIdentity } from "../src/task-session/source-snapshot.js";
+import {
   observeTaskComparisonBase,
   readOriginalTaskBaseline,
   retainOriginalTaskBaseline,
@@ -120,6 +125,25 @@ describe("attempt-owned task scope", () => {
         run("merge-base", "--all", left, right).split("\n"),
       isAncestor: async (_cwd: string, ancestor: string, descendant: string) =>
         run("merge-base", ancestor, descendant) === ancestor,
+      getWorktreePatch: async (_cwd: string, before: string) =>
+        run("diff", "--find-renames", before, "--"),
+      getComparisonPaths: async (_cwd: string, before: string, head?: string) =>
+        run(
+          "diff",
+          "--name-only",
+          "--no-renames",
+          "-z",
+          before,
+          ...(head === undefined ? [] : [head]),
+          "--",
+        )
+          .split("\0")
+          .filter(Boolean),
+      getIndexEntries: async () => run("ls-files", "--stage", "-z"),
+      getUntrackedFiles: async () =>
+        run("ls-files", "--others", "--exclude-standard", "-z").split("\0").filter(Boolean),
+      getHeadTrackedFiles: async () =>
+        run("ls-tree", "-r", "--name-only", "-z", "HEAD").split("\0").filter(Boolean),
     };
     const original = await retainOriginalTaskBaseline({
       authority,
@@ -161,6 +185,50 @@ describe("attempt-owned task scope", () => {
       }),
     ).toMatchObject({ status: "unavailable" });
     expect(attempt("different").run(() => readOriginalTaskBaseline("project", card.id))).toBeNull();
+
+    const compare = async (identity?: string) => {
+      const contentIdentity = identity ?? (await getTaskSessionSourceSnapshotIdentity(git, repo));
+      return resumed.run(() =>
+        collectReviewComparison({
+          git,
+          projectId: "project",
+          cardId: card.id,
+          worktree: repo,
+          contentIdentity,
+        }),
+      );
+    };
+    const clean = await compare();
+    expect(clean).toMatchObject({
+      cumulative: { paths: ["task", "upstream"] },
+      inheritedPaths: ["upstream"],
+      taskAttributed: { paths: ["task"] },
+      untracked: [],
+    });
+    run("mv", "a", "renamed");
+    fs.writeFileSync(path.join(repo, "task"), "unstaged edit");
+    fs.writeFileSync(path.join(repo, "new"), "x".repeat(75_000));
+    const dirty = await compare();
+    expect(dirty).toMatchObject({
+      cumulative: {
+        paths: ["a", "renamed", "task", "upstream"],
+        patch: expect.stringContaining("rename to renamed"),
+      },
+      taskAttributed: {
+        paths: ["a", "renamed", "task"],
+        patch: expect.stringContaining("unstaged edit"),
+      },
+      untracked: [{ path: "new" }],
+    });
+    const evidence = resumed.run(() => renderReviewComparison("project", dirty));
+    expect(evidence).toContain('"status":"bounded"');
+    const reference = evidence.match(/"id":"(sha256:[a-f0-9]{64})"/u)?.[1];
+    expect(reference).toBeDefined();
+    expect(resumed.store.readArtifact(reference!).toString("utf8")).toContain("unstaged edit");
+    if (clean.status !== "available") throw new Error("Expected verified clean comparison");
+    await expect(compare(clean.contentIdentity)).rejects.toThrow(
+      /changed during review comparison/,
+    );
   });
   it("keeps a narrow reviewed exception across restart without treating acceptance as proof", () => {
     const authority = attempt("feedback");

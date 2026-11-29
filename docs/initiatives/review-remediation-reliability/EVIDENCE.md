@@ -1,5 +1,12 @@
 # Verification evidence
 
+## Task 05, 2026-11-29
+
+Candidate based on `16bb87e`: 43 focused scope, review, maintenance review and feedback verification
+tests passed; `yarn typecheck` passed. The real Git fixture verifies clean committed and dirty
+candidate comparisons, staged rename, untracked evidence, a large readable artifact, exact-source
+rejection after edits, and exclusion of inherited upstream changes only in the attributed view.
+
 ## Task 04, 2026-11-29
 
 Phase 1 gate, `22d5bc0`: `yarn validate` exit 0 (199 files, 3354 tests), `yarn build` exit 0.

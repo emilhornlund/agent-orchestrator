@@ -449,6 +449,10 @@ implementation proceeds to publication.
   requirements against current evidence. Advice in the plan does not add mandatory assessment IDs or
   prescribe a particular valid design. Material repository violations and regressions remain
   eligible findings. Retained legacy results keep their original assessment contract.
+- Independent reviewers receive cumulative source comparisons against the original task base and,
+  where ancestry establishes it, against the incorporated target. This includes committed and
+  current worktree changes. Missing or bounded evidence is disclosed rather than treated as a
+  complete comparison or evidence of failure.
 
 ### REQ-VAL-003 — Separate bounded improvement attempts
 

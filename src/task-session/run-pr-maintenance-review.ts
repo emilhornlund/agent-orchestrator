@@ -3,6 +3,11 @@ import { ZodError } from "zod";
 import type { ProjectConfig } from "../config/config.js";
 import { getSessionLogPath } from "../logging/session-log.js";
 import { verifiedFeedbackScopeLines } from "../opencode/task-scope-prompt.js";
+import {
+  collectReviewComparison,
+  renderReviewComparison,
+  type ReviewComparisonGit,
+} from "./review-comparison.js";
 import type { OpenCodeClient } from "../opencode/opencode-client.js";
 import type { TrelloCard } from "../trello/trello-client.js";
 import {
@@ -25,6 +30,8 @@ export interface RunPrMaintenanceReviewOptions {
   }[];
   requirementIds: readonly string[];
   scopeRevision?: number;
+  comparisonGit?: ReviewComparisonGit;
+  incorporatedTarget?: string;
   preparedHead: string;
   contentIdentity: string;
   validation: TaskSessionValidationResult;
@@ -48,6 +55,19 @@ export async function runPrMaintenanceReview(
     reviewedContentIdentity: options.contentIdentity,
     ...(options.scopeRevision === undefined ? {} : { scopeRevision: options.scopeRevision }),
   };
+  const comparison =
+    options.comparisonGit === undefined
+      ? null
+      : await collectReviewComparison({
+          git: options.comparisonGit,
+          projectId: options.project.id,
+          cardId: options.card.id,
+          worktree: options.worktreePath,
+          contentIdentity: options.contentIdentity,
+          ...(options.incorporatedTarget === undefined
+            ? {}
+            : { incorporatedTarget: options.incorporatedTarget }),
+        });
   const prompt = [
     "Independently review the prepared implementation after target synchronization against each task requirement. This is a READ-ONLY advisory review: never edit files or perform Git/GitHub actions. Negative or unavailable checks do not veto publishing safe changes.",
     "Inspect current repository source and tests, not .git internal paths.",
@@ -56,6 +76,11 @@ export async function runPrMaintenanceReview(
     `Prepared commit: ${options.preparedHead}`,
     `Approved requirements: ${JSON.stringify(options.approvedRequirements)}`,
     `Committed file paths changed between pinned base and prepared head: ${JSON.stringify(options.changedFiles.split("\n").filter(Boolean))}`,
+    ...(comparison === null
+      ? []
+      : [
+          `Cumulative and task-attributed comparison: ${renderReviewComparison(options.project.id, comparison)}`,
+        ]),
     `Required assessment IDs: ${JSON.stringify(options.requirementIds)}`,
     `Orchestrator-owned validation and coverage results for this exact source snapshot: ${JSON.stringify({ validation: options.validation, coverage: options.coverage })}`,
     "The orchestrator already ran these commands and verified their exact-source identities. Do NOT mark tests or validation unverified merely because your read-only session cannot execute commands. Assess actual code coverage and correctness independently; successful tests do not automatically imply the requirements are satisfied.",

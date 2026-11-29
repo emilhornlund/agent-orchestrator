@@ -3919,6 +3919,8 @@ async function runTaskSessionWorkflowAttempt(
             worktreePath: taskResources(project, card.id).path,
             approvedRequirements: requirements,
             ...(scope === null ? {} : { scopeRevision: scope.revision }),
+            comparisonGit: git,
+            incorporatedTarget: baseHead,
             changedFiles: await git.getChangedFiles(taskResources(project, card.id).path, baseHead),
             requirementIds,
             preparedHead,

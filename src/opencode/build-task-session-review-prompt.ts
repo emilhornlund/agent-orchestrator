@@ -8,7 +8,6 @@ import type { FeedbackLedgerEntry } from "../task-session/feedback-ledger.js";
 import type { TaskExecutionRecord } from "../task-session/task-execution-record.js";
 import type { TrelloCard } from "../trello/trello-client.js";
 import { verifiedFeedbackScopeLines } from "./task-scope-prompt.js";
-import type { observeTaskComparisonBase } from "../task-session/task-baseline.js";
 import {
   cardWithOriginalTaskScope,
   taskScopeCriterion,
@@ -30,9 +29,9 @@ export interface BuildTaskSessionReviewPromptInput {
   card: TrelloCard;
   approvedPlan?: TaskPlan;
   scope?: TaskScope;
-  baseline?: Awaited<ReturnType<typeof observeTaskComparisonBase>>;
+  comparison?: string;
   contentIdentity: string;
-  diff: TaskSessionReviewDiff;
+  diff?: TaskSessionReviewDiff;
   validation: TaskSessionValidationResult;
   coverage: TaskSessionValidationResult | null;
   previousFindings?: readonly NonNullable<
@@ -143,14 +142,19 @@ export function buildTaskSessionReviewPrompt(input: BuildTaskSessionReviewPrompt
         ]),
     ...verifiedFeedbackScopeLines(input.projectId, card.id),
     `Reviewed source content identity: ${input.contentIdentity}`,
-    ...(input.baseline === undefined
+    ...(input.comparison === undefined
       ? []
       : [
-          "Original task base, observed target tip, and target ancestry in the candidate (different identities):",
-          JSON.stringify(input.baseline),
+          "Cumulative comparison against original task base, and task-attributed comparison after verified upstream changes:",
+          input.comparison,
+          "Task attribution uses verified incorporated target history. Do not substitute the unincorporated target tip. If attribution is unavailable, use cumulative evidence without assuming a path was excluded.",
         ]),
-    "Current source changes, including staged, unstaged, and untracked files:",
-    JSON.stringify(input.diff, null, 2),
+    ...(input.diff === undefined
+      ? []
+      : [
+          "Current source changes, including staged, unstaged, and untracked files (current overlay only):",
+          JSON.stringify(input.diff, null, 2),
+        ]),
     "Orchestrator-owned quality evidence:",
     JSON.stringify(
       {

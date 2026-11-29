@@ -1091,6 +1091,43 @@ export class GitClient {
     );
   }
 
+  async getWorktreePatch(repositoryPath: string, base: string): Promise<string> {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(base))
+      throw new Error("Worktree comparison requires an exact base object");
+    return this.runGit(repositoryPath, [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--find-renames",
+      base,
+      "--",
+    ]);
+  }
+
+  async getComparisonPaths(repositoryPath: string, base: string, head?: string): Promise<string[]> {
+    if (
+      ![base, ...(head === undefined ? [] : [head])].every((oid) =>
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(oid),
+      )
+    )
+      throw new Error("Comparison inventory requires exact Git objects");
+    return (
+      await this.runGit(repositoryPath, [
+        "diff",
+        "--no-ext-diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        base,
+        ...(head === undefined ? [] : [head]),
+        "--",
+      ])
+    )
+      .split("\0")
+      .filter(Boolean);
+  }
+
   /** Includes ignored setup output: ordinary status alone is not removal proof. */
   async getCleanupStatus(repositoryPath: string): Promise<string> {
     return this.runGit(repositoryPath, [
