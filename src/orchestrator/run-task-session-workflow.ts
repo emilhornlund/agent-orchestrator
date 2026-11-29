@@ -161,6 +161,7 @@ import {
 } from "../task-session/verified-publication-decision.js";
 import { TaskExecutionStore } from "../task-session/task-execution-store.js";
 import { TaskPlanStore } from "../task-session/task-plan-store.js";
+import { retainOriginalTaskScope } from "../task-session/task-scope.js";
 import { TaskMutationQueue, type TaskMutationEvent } from "../task-session/task-mutation-queue.js";
 import {
   reconcileTaskSession,
@@ -5287,11 +5288,16 @@ async function runTaskSessionWorkflowAttempt(
         "Could not verify Ready eligibility before implementation claim",
         signal,
       );
-      if (!stillReady.some((candidate) => candidate.id === card.id)) {
+      const readyCard = stillReady.find((candidate) => candidate.id === card.id);
+      if (readyCard === undefined) {
         queue.retireOrphanedReadyEvent(mutation.eventId);
         mutationBlockStore.resolve(`orphan:${mutation.eventId}`);
         return;
       }
+      const authority = ProjectRunAuthority.current(project.id);
+      // Capture the observed original scope before the remote move can be
+      // accepted. Claim readback resumes with the same attempt projection.
+      if (authority !== undefined) retainOriginalTaskScope(authority, readyCard);
       const claimedCard = await trello.moveCard(card.id, project.trello.workingListId);
       cardLog.event("Card claimed; transition to Working succeeded");
       activeCard = claimedCard ?? card;

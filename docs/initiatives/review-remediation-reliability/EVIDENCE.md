@@ -1,6 +1,14 @@
 # Verification evidence
 
-No tests, deployment or E2E verification have been performed for this initiative yet.
+## Task 01, 2026-11-29
+
+On the task 01 candidate based on `045c9a2`, the focused task scope, execution store, mocked
+lifecycle and project authority suite passed (19 tests). `yarn typecheck` and focused ESLint passed.
+The scope fixture reopens the real attempt store, retains the original despite a subsequent card
+edit, and rejects unsupported provenance, wrong attempts, and wrong scope revisions. Production
+captures the verified Ready observation before dispatching the claim, including the
+acknowledged-move recovery boundary. No live claim was made for task 01. Baseline identity: see
+`BASELINE.md`.
 
 For each entry record ID, task/phase, timestamp, exact source revision and candidate/image identity,
 command/scenario, exit/observed outcome, relevant source/check/head identities, sanitized evidence

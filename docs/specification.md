@@ -380,6 +380,10 @@ feedback, but neither the plan nor its review may act as an approval gate.
 - The implementation agent may adopt, adapt, or disregard the plan and feedback.
 - Rejection, negative feedback, or exhaustion of bounded advisory attempts does not prevent
   implementation from proceeding toward PR delivery.
+- A new implementation attempt retains the original card text and a criterion referring to that text
+  before the claim is sent. Restart resolves it under the same project, card, attempt, and scope
+  revision. Legacy attempts without this evidence remain readable and do not acquire a fabricated
+  original scope.
 
 ### REQ-IMP-004 — Primary OpenCode session continuity
 

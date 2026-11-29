@@ -176,6 +176,9 @@ the final outcome.
   task.
 - The plan guides implementation but is not a mandatory approval gate. Repository safety
   instructions and task scope still apply; avoid unrelated modifications.
+- Preserve the original Trello task text with its attempt before the initial claim. Generated plans
+  are interpretations, not authoritative additions to the task. An older attempt without retained
+  original scope must not present a later card read as its original text.
 
 ## Primary delivery requirement
 
