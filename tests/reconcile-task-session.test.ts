@@ -1647,6 +1647,7 @@ describe("reconcileTaskSession", () => {
       ...f.store.read("card")!,
       recoveryAttentionReason:
         "Partially published task has no unambiguous trusted commit/remote state",
+      feedbackRecoveryAttemptEventId: operationId,
       pullRequest: { number: 1, url: "https://github.com/o/r/pull/1", headSha },
       feedbackRemediation: {
         operationId,
@@ -1682,7 +1683,7 @@ describe("reconcileTaskSession", () => {
         {
           ...run,
           compatibility: {
-            "task-execution-card": { ...task, feedbackRecoveryAttemptEventId: operationId },
+            "task-execution-card": { ...task, feedbackCommitRecoveryAttemptEventId: operationId },
           },
         },
         Date.parse(retryAt),

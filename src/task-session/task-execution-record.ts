@@ -794,6 +794,8 @@ const taskExecutionRecordSchema = z
       .optional(),
     /** Consumed before an operator-authorized failed feedback checkpoint is resumed. */
     feedbackRecoveryAttemptEventId: nonBlankIdentifier.optional(),
+    /** One continuation of the verified commit, independent of pre-commit review recovery. */
+    feedbackCommitRecoveryAttemptEventId: nonBlankIdentifier.optional(),
     reviewObservation: reviewObservationSchema.optional(),
     publicationQuality: publicationQualitySchema.optional(),
     humanReviewNotificationCommitShas: z.array(gitSha).optional(),

@@ -3701,7 +3701,7 @@ async function runTaskSessionWorkflowAttempt(
         phase: "publication",
         recoveryAttentionReason: undefined,
         recoveryWait: undefined,
-        feedbackRecoveryAttemptEventId: committed.operationId,
+        feedbackCommitRecoveryAttemptEventId: committed.operationId,
         revision: recoveryRecord.revision + 1,
         updatedAt: timestamp(recoveryRecord),
       });

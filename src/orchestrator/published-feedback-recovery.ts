@@ -65,7 +65,7 @@ export function getCommittedFeedbackPublicationCandidate(
     !parent ||
     feedback.headSha !== parent ||
     !feedback.feedbackIds?.length ||
-    task.feedbackRecoveryAttemptEventId === feedback.operationId
+    task.feedbackCommitRecoveryAttemptEventId === feedback.operationId
   )
     return null;
   return { feedback, parent };

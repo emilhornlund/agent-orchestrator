@@ -853,7 +853,9 @@ export async function runTaskSessionFeedbackCycle(
       active.status !== "failed" ||
       record.feedbackRemediation?.operationId !== operationId ||
       record.feedbackRemediation.status !== "changed" ||
-      record.feedbackRecoveryAttemptEventId !== operationId ||
+      (recoveringCommitted
+        ? record.feedbackCommitRecoveryAttemptEventId
+        : record.feedbackRecoveryAttemptEventId) !== operationId ||
       (await git.getCurrentBranch(worktreePath)) !== record.expectedBranch ||
       (await git.getHeadSha(worktreePath)) !==
         (options.recoveredCommitSha ?? observation.headSha) ||
@@ -1338,20 +1340,26 @@ export async function runTaskSessionFeedbackCycle(
         entries,
       });
     };
-    let verification = await runAdvisoryTaskSessionFeedbackVerification({
-      project,
-      card,
-      expectedBranch: record.expectedBranch!,
-      expectedHeadSha: observation.headSha,
-      worktreePath,
-      ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
-      actionableFeedback,
-      qualityEvidence,
-      git,
-      openCode,
-      runOptions: reviewRunOptions(project, signal),
-    });
-    persistVerification(verification);
+    let verification: FeedbackVerificationResult | undefined;
+    // The pre-commit verifier runs against the published parent. A recovered
+    // commit already has a different local HEAD; the prepared-content hook
+    // below verifies the correction on that exact HEAD before any push.
+    if (!recoveringCommitted) {
+      verification = await runAdvisoryTaskSessionFeedbackVerification({
+        project,
+        card,
+        expectedBranch: record.expectedBranch!,
+        expectedHeadSha: observation.headSha,
+        worktreePath,
+        ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
+        actionableFeedback,
+        qualityEvidence,
+        git,
+        openCode,
+        runOptions: reviewRunOptions(project, signal),
+      });
+      persistVerification(verification);
+    }
     if (!decideHumanReviewPublication(qualityEvidence, undefined).allowed) {
       throw new Error("Feedback publication evidence does not match the current source");
     }
@@ -1436,7 +1444,7 @@ export async function runTaskSessionFeedbackCycle(
       verifiedDescriptionFacts: () => [
         ...publicationQualityFacts(preparedEvidence),
         ...taskRepairFacts(taskStore.read(card.id)),
-        ...feedbackDispositionFacts(verification.dispositions),
+        ...feedbackDispositionFacts(verification?.dispositions ?? []),
         ...reviewConcernFacts(
           preparedEvidence.review === null
             ? taskStore.read(card.id)?.reviewUnavailable?.priorReview
@@ -1622,6 +1630,8 @@ export async function runTaskSessionFeedbackCycle(
     }
     const latestLedger = ledgerStore.read(card.id);
     if (latestLedger === null) throw new Error("Feedback ledger disappeared after publication");
+    if (verification === undefined)
+      throw new Error("Feedback publication did not verify its prepared head");
     const attemptedKeys = new Set(verification.dispositions.map((item) => item.feedbackId));
     ledgerStore.compareAndSwap(card.id, latestLedger.revision, {
       ...latestLedger,

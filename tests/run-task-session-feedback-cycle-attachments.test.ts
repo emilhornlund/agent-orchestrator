@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectConfig } from "../src/config/config.js";
+import * as publication from "../src/orchestrator/publish-task-session-card.js";
 import {
   feedbackOperationId,
   persistQualityEvidence,
@@ -448,6 +449,7 @@ describe("Human Review attachment preparation", () => {
       });
       mutationQueue.claimForRecovery(operationId);
       mutationQueue.fail(operationId);
+      fs.mkdirSync(project.repository.path, { recursive: true });
       fs.mkdirSync(worktreePath, { recursive: true });
       const git = {
         getCurrentBranch: async () => "agent/card",
@@ -456,6 +458,7 @@ describe("Human Review attachment preparation", () => {
         getHeadTrackedFiles: async () => [],
         getIndexEntries: async () => "",
         getUntrackedFiles: async () => [],
+        getDiff: async () => "",
       };
       const contentIdentity = await getTaskSessionSourceSnapshotIdentity(git, worktreePath);
       const prior = taskStore.read(card.id)!;
@@ -465,6 +468,10 @@ describe("Human Review attachment preparation", () => {
         revision: prior.revision + 1,
         updatedAt: new Date().toISOString(),
         feedbackRecoveryAttemptEventId: operationId,
+        ...(recoveredCommitSha === undefined
+          ? {}
+          : { feedbackCommitRecoveryAttemptEventId: operationId }),
+        expectedTrelloListId: "working",
         feedbackRemediation: {
           operationId,
           status: "changed",
@@ -494,7 +501,7 @@ describe("Human Review attachment preparation", () => {
         },
       });
       const stopAtPreparation = new Error("stop at resumed attachment preparation");
-      const prepareAttachmentContext = vi.fn(async () => {
+      const prepareAttachmentContext = vi.fn(async (): Promise<undefined> => {
         throw stopAtPreparation;
       });
       const dispatch = vi.spyOn(openCode, "run");
@@ -510,6 +517,58 @@ describe("Human Review attachment preparation", () => {
           }),
         ).rejects.toThrow("lacks verified queue, branch, PR head or source evidence");
         expect(prepareAttachmentContext).not.toHaveBeenCalled();
+
+        prepareAttachmentContext.mockResolvedValue(undefined);
+        const stopAfterVerification = new Error("stop after prepared feedback verification");
+        const publish = vi
+          .spyOn(publication, "publishTaskSessionCard")
+          .mockImplementation(async (options) => {
+            expect(options.recoveredCommitSha).toBe(recoveredCommitSha);
+            expect(dispatch).not.toHaveBeenCalled();
+            await options.verifyPreparedContent();
+            throw stopAfterVerification;
+          });
+        dispatch.mockResolvedValue({
+          exitCode: 0,
+          errorOutput: "",
+          output: JSON.stringify({
+            version: 1,
+            projectId: project.id,
+            cardId: card.id,
+            headSha: recoveredCommitSha,
+            contentIdentity,
+            dispositions: ledger.entries.map(({ kind, id }) => ({
+              feedbackId: `${kind}:${id}`,
+              status: "verified-fixed",
+              evidence: ["Verified on the prepared commit"],
+            })),
+          }),
+        });
+        try {
+          await expect(
+            runTaskSessionFeedbackCycle({
+              ...f.common,
+              card: { ...card, idList: "working" },
+              trello: { getCard: async () => ({ ...card, idList: "working" }) } as never,
+              commands: {
+                run: async () => ({ exitCode: 0, output: "passed", errorOutput: "" }),
+              } as never,
+              git: git as never,
+              observation,
+              recoveredCommitSha,
+              prepareAttachmentContext,
+            }),
+          ).rejects.toBe(stopAfterVerification);
+          expect(publish).toHaveBeenCalledOnce();
+          expect(dispatch).toHaveBeenCalledOnce();
+          expect(dispatch.mock.calls[0]?.[0].prompt).toContain(recoveredCommitSha);
+          expect(ledgerStore.read(card.id)?.entries[0]?.verificationEvidence).toEqual([
+            "Verified on the prepared commit",
+          ]);
+        } finally {
+          publish.mockRestore();
+        }
+        return;
       }
       await expect(
         runTaskSessionFeedbackCycle({
