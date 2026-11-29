@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import type { ProjectConfig } from "../config/config.js";
 import { getSessionLogPath } from "../logging/session-log.js";
 import { verifiedFeedbackScopeLines } from "../opencode/task-scope-prompt.js";
+import { describeReviewValidationEvidence } from "./review-validation-evidence.js";
 import {
   collectReviewComparison,
   renderCorrectionComparison,
@@ -93,6 +94,7 @@ export async function runPrMaintenanceReview(
         ]),
     `Required assessment IDs: ${JSON.stringify(options.requirementIds)}`,
     `Orchestrator-owned validation and coverage results for this exact source snapshot: ${JSON.stringify({ validation: options.validation, coverage: options.coverage })}`,
+    `Verification provenance: ${JSON.stringify(describeReviewValidationEvidence(options))}`,
     "The orchestrator already ran these commands and verified their exact-source identities. Do NOT mark tests or validation unverified merely because your read-only session cannot execute commands. Assess actual code coverage and correctness independently; successful tests do not automatically imply the requirements are satisfied.",
     "A blocking finding must be a material issue: an unsatisfied approved requirement, a demonstrable correctness defect, a violation of an applicable repository contract, or a regression introduced by this implementation. Serious demonstrable defects remain blocking even when not explicitly mentioned in the task. Explain evidence and impact; do not block on an issue that is not material.",
     "Do not report unrelated refactoring opportunities, stylistic preferences without an applicable contract, optional enhancements beyond approved scope, unsupported hypothetical problems, or requests to redesign an otherwise correct implementation as blocking findings. These may not cause a failed review.",

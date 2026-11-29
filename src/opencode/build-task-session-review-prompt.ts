@@ -31,6 +31,7 @@ export interface BuildTaskSessionReviewPromptInput {
   scope?: TaskScope;
   comparison?: string;
   correctionComparison?: string;
+  verificationEvidence?: unknown;
   contentIdentity: string;
   diff?: TaskSessionReviewDiff;
   validation: TaskSessionValidationResult;
@@ -171,6 +172,12 @@ export function buildTaskSessionReviewPrompt(input: BuildTaskSessionReviewPrompt
       null,
       2,
     ),
+    ...(input.verificationEvidence === undefined
+      ? []
+      : [
+          "Structured verification provenance (command observation and separate tool reports):",
+          JSON.stringify(input.verificationEvidence),
+        ]),
     "Previously reported blocking findings in this review cycle (empty on the first review):",
     JSON.stringify(input.previousFindings ?? [], null, 2),
     "Primary agent's prior requirement responses (including disputes). Evaluate the rationale against source and task evidence; it does not determine your verdict:",

@@ -126,6 +126,20 @@ function updateRecord(
   });
 }
 
+const storedEvidence = (result: TaskSessionValidationResult) => ({
+  command: result.command,
+  startedAt: result.startedAt,
+  completedAt: result.completedAt,
+  exitCode: result.exitCode,
+  status: result.status,
+  diagnostic: result.diagnostic,
+  ...(result.executionId === undefined ? {} : { executionId: result.executionId }),
+  ...(result.environmentIdentity === undefined
+    ? {}
+    : { environmentIdentity: result.environmentIdentity }),
+  contentIdentity: result.contentIdentity,
+});
+
 export function persistQualityEvidence(
   store: TaskExecutionStore,
   record: TaskExecutionRecord,
@@ -133,15 +147,6 @@ export function persistQualityEvidence(
   validation: TaskSessionValidationResult,
   coverage: TaskSessionValidationResult,
 ): TaskExecutionRecord {
-  const storedEvidence = (result: TaskSessionValidationResult) => ({
-    command: result.command,
-    startedAt: result.startedAt,
-    completedAt: result.completedAt,
-    exitCode: result.exitCode,
-    status: result.status,
-    diagnostic: result.diagnostic,
-    contentIdentity: result.contentIdentity,
-  });
   const status =
     validation.status === "skipped" && coverage.status === "skipped"
       ? "skipped"
@@ -1588,24 +1593,8 @@ export async function runTaskSessionFeedbackCycle(
         updateRecord(taskStore, afterVerification, {
           publicationQuality: {
             contentIdentity: latestIdentity,
-            validation: {
-              command: validation.command,
-              startedAt: validation.startedAt,
-              completedAt: validation.completedAt,
-              exitCode: validation.exitCode,
-              status: validation.status,
-              diagnostic: validation.diagnostic,
-              contentIdentity: validation.contentIdentity,
-            },
-            coverageEvidence: {
-              command: coverage.command,
-              startedAt: coverage.startedAt,
-              completedAt: coverage.completedAt,
-              exitCode: coverage.exitCode,
-              status: coverage.status,
-              diagnostic: coverage.diagnostic,
-              contentIdentity: coverage.contentIdentity,
-            },
+            validation: storedEvidence(validation),
+            coverageEvidence: storedEvidence(coverage),
             review: review.review,
           },
         });

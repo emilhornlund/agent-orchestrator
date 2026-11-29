@@ -368,6 +368,11 @@ const recoveryWaitSchema = z.strictObject({
 });
 
 const validationEvidenceSchema = z.strictObject({
+  executionId: nonBlankIdentifier.optional(),
+  environmentIdentity: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
   command: z.string().max(2_000),
   startedAt: z.string().datetime(),
   completedAt: z.string().datetime(),
@@ -403,6 +408,11 @@ const validationRepairSchema = z
               aborted: z.boolean(),
               diagnostic: z.string().max(8_000),
               contentIdentity: taskSessionContentIdentity,
+              executionId: nonBlankIdentifier.optional(),
+              environmentIdentity: z
+                .string()
+                .regex(/^[a-f0-9]{64}$/u)
+                .optional(),
             })
             .superRefine((result, ctx) => {
               if (result.command.length === 0 && result.status !== "skipped")

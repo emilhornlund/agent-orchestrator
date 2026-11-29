@@ -432,6 +432,9 @@ observed outcomes.
   AI agent's claim.
 - An unconfigured command is recorded as skipped, not passed.
 - Results accurately distinguish passed, failed, skipped, and uncertain executions.
+- Review evidence identifies the configured command, source and available process/environment
+  identity. Primary-session tool reports are separate supporting observations with their actual
+  provenance; agent prose or an aggregate exit cannot stand in for an exact constituent run.
 
 ### REQ-VAL-002 — Independent review remains advisory
 

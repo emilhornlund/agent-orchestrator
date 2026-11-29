@@ -32,6 +32,8 @@ export interface TaskSessionValidationResult {
   timedOut: boolean;
   aborted: boolean;
   diagnostic: string;
+  executionId?: string | undefined;
+  environmentIdentity?: string | undefined;
   contentIdentity: string;
 }
 
@@ -232,6 +234,8 @@ export async function runTaskSessionValidation(
       aborted: false,
       diagnostic,
       contentIdentity,
+      environmentIdentity: scope,
+      ...(result.executionId === undefined ? {} : { executionId: result.executionId }),
     };
     if (passed && !options.signal.aborted) liveCheckScopes.set(observation, scope);
     return observation;

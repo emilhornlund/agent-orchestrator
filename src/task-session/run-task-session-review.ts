@@ -35,6 +35,7 @@ import type { TrelloCard } from "../trello/trello-client.js";
 import { getSessionLogPath } from "../logging/session-log.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
 import { readTaskScope, taskScopeCriterion } from "./task-scope.js";
+import { describeReviewValidationEvidence } from "./review-validation-evidence.js";
 import {
   collectReviewComparison,
   renderCorrectionComparison,
@@ -317,6 +318,13 @@ export async function runTaskSessionReview(
     ...(diff === undefined ? {} : { diff }),
     comparison: renderReviewComparison(project.id, comparison),
     correctionComparison,
+    verificationEvidence: describeReviewValidationEvidence({
+      validation,
+      coverage,
+      contentIdentity,
+      record,
+      store: taskRecordStore,
+    }),
     validation,
     coverage,
     ...(previousFindings === undefined ? {} : { previousFindings }),

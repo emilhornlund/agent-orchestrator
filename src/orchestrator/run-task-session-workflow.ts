@@ -878,6 +878,10 @@ function isLegacySuccessfulQualityEvidence(evidence: PersistedQualityEvidence): 
 
 function toPersistedQualityEvidence(result: TaskSessionValidationResult): PersistedQualityEvidence {
   return {
+    ...(result.executionId === undefined ? {} : { executionId: result.executionId }),
+    ...(result.environmentIdentity === undefined
+      ? {}
+      : { environmentIdentity: result.environmentIdentity }),
     command: result.command,
     startedAt: result.startedAt,
     completedAt: result.completedAt,

@@ -200,6 +200,9 @@ the final outcome.
 
 - The orchestrator runs configured validation commands itself, rather than relying on an agent's
   claim that they passed.
+- Independent review distinguishes exact observed quality commands, supporting tool reports, and
+  missing or stale evidence. A compound command result does not establish a separate invocation;
+  reuse requires verified source or relevant input scope and execution environment.
 - Validation failures and independent AI review findings have separate configurable
   improvement-attempt limits. These steps provide information to the agent, which decides what
   feedback to act on. Relevant checks may be rerun to report the latest results.

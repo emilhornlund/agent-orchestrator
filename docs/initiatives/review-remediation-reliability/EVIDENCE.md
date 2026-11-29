@@ -1,5 +1,13 @@
 # Verification evidence
 
+## Task 07, 2026-11-29
+
+Candidate based on `13c6ead`: 81 focused evidence, validation, repair and store tests passed, and
+`yarn typecheck` passed. The strict reservation schema accepts the newly optional process and
+environment identities across restart. Tool results from another session, arbitrary text, and a
+compound command never become exact execution evidence. Reuse is conservative: identical command,
+source and environment identities are required; no inferred package-manager input equivalence.
+
 ## Task 06, 2026-11-29
 
 Candidate based on `8cee4e2`: 43 focused tests and `yarn typecheck` passed. The real Git fixture
