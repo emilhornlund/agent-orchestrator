@@ -317,6 +317,24 @@ function assertOwner(
   }
 }
 
+export function stableReviewFindingId(
+  finding: ImplementationReviewResult["blockingFindings"][number],
+  cycleId: string,
+  scopeRevision?: number,
+): string {
+  const identity =
+    finding.basis === undefined
+      ? [cycleId, finding.kind, finding.summary, finding.location ?? null]
+      : [
+          scopeRevision ?? null,
+          finding.kind,
+          finding.basis.anchor,
+          finding.location?.filePath ?? null,
+          [...(finding.requirementIds ?? [])].sort(),
+        ];
+  return `finding-${createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 32)}`;
+}
+
 function updateFindingLedger(
   review: ImplementationReviewResult,
   contentIdentity: string,
@@ -375,11 +393,16 @@ function updateFindingLedger(
   });
   const normalizedFindings: ImplementationReviewResult["blockingFindings"] = [];
   for (const finding of review.blockingFindings) {
-    const fingerprint = createHash("sha256")
-      .update(JSON.stringify([cycleId, finding.kind, finding.summary, finding.location ?? null]))
-      .digest("hex");
-    const id = finding.id ?? `finding-${fingerprint.slice(0, 32)}`;
+    const id = finding.id ?? stableReviewFindingId(finding, cycleId, review.scopeRevision);
     const old = updated.find((candidate) => candidate.id === id);
+    if (normalizedFindings.some((candidate) => candidate.id === id))
+      throw new TaskSessionReviewRepairError(
+        "Independent review reused a material finding identity twice",
+      );
+    if (old !== undefined && finding.basis !== undefined && finding.id === undefined)
+      throw new TaskSessionReviewRepairError(
+        "Independent review must link equivalent material findings to the retained ID",
+      );
     if (finding.id !== undefined && old === undefined) {
       throw new TaskSessionReviewRepairError(
         `Review blocking finding references unknown prior finding: ${finding.id}`,
@@ -564,6 +587,9 @@ export async function runTaskSessionReviewWithRepairs(
         cycleId,
         status: "active",
         maxAttempts: options.maxAttempts,
+        ...(record.reviewFindingHistory === undefined
+          ? {}
+          : { findings: record.reviewFindingHistory.findings }),
       },
     });
   } else if (record.reviewRepair.maxAttempts === undefined) {
@@ -813,6 +839,18 @@ export async function runTaskSessionReviewWithRepairs(
     const trackedRound = { ...round, review: ledger.review };
     record = options.store.read(options.cardId);
     assertOwner(record, options);
+    if (
+      round.review.scopeRevision !== undefined &&
+      (record.reviewFindingHistory ||
+        ledger.findings.some((finding) => finding.basis !== undefined))
+    ) {
+      record = updateRecord(options.store, record, {
+        reviewFindingHistory: {
+          scopeRevision: round.review.scopeRevision,
+          findings: ledger.findings.filter((finding) => finding.basis !== undefined),
+        },
+      });
+    }
 
     const assessments = ledger.review.previousFindingAssessments ?? [];
     const previousIds = new Set((record.reviewRepair?.findings ?? []).map(({ id }) => id));

@@ -324,13 +324,14 @@ export function parseImplementationReviewResult(
   for (const finding of result.blockingFindings) {
     if (finding.id === undefined) continue;
     const status = previousAssessments.get(finding.id);
+    const priorFinding = previousFindings.get(finding.id);
     if (status === undefined) {
       throw new Error(
         `Implementation review blocking finding references unknown prior finding: ${finding.id}`,
       );
     }
     if (status === "resolved") {
-      const prior = previousFindings.get(finding.id);
+      const prior = priorFinding;
       if (
         prior === undefined ||
         finding.sourceContentIdentity !== expected.contentIdentity ||
@@ -344,6 +345,14 @@ export function parseImplementationReviewResult(
       }
       continue;
     }
+    if (
+      priorFinding?.status === "resolved" &&
+      result.scopeRevision !== undefined &&
+      (finding.sourceContentIdentity !== expected.contentIdentity ||
+        priorFinding.sourceIdentities.includes(expected.contentIdentity) ||
+        finding.basis === undefined)
+    )
+      throw new Error("Reopening a resolved material finding requires fresh source evidence");
     if (status !== "unresolved") {
       throw new Error(
         `Implementation review lists ${status} prior finding as currently blocking: ${finding.id}`,

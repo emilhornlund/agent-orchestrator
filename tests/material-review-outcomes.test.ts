@@ -4,6 +4,7 @@ import {
   parseImplementationReviewResult,
   parsePrimaryReviewDispositionReport,
 } from "../src/task-session/implementation-review-result.js";
+import { stableReviewFindingId } from "../src/task-session/run-task-session-review-repairs.js";
 
 const expected = {
   projectId: "project",
@@ -40,6 +41,35 @@ const response = {
 };
 
 describe("material implementation-review outcomes", () => {
+  it("keeps an anchored finding stable across cycles while distinguishing another construct", () => {
+    const first = {
+      kind: "defect" as const,
+      summary: "Missing persistence",
+      detail: "No disk write",
+      location: { filePath: "src/settings.ts", line: 3 },
+      basis: {
+        anchor: "settings-save",
+        evidence: "Only in-memory state",
+        impact: "Reload loses settings",
+        actionability: "actionable" as const,
+      },
+    };
+    const reworded = {
+      ...first,
+      summary: "Reload loses edits",
+      location: { ...first.location, line: 12 },
+    };
+    expect(stableReviewFindingId(first, "initial", 1)).toBe(
+      stableReviewFindingId(reworded, "feedback", 1),
+    );
+    expect(stableReviewFindingId(first, "initial", 1)).not.toBe(
+      stableReviewFindingId(
+        { ...first, basis: { ...first.basis, anchor: "settings-load" } },
+        "feedback",
+        1,
+      ),
+    );
+  });
   it("retains a complete 30-item blocked report and rejects missing or duplicate outcomes", () => {
     const ids = Array.from({ length: 30 }, (_, i) => `finding-${i}`);
     const report = {

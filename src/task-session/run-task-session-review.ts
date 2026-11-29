@@ -196,7 +196,7 @@ export async function runTaskSessionReview(
     openCode,
     validation,
     coverage,
-    previousFindings,
+    previousFindings: cycleFindings,
     attachmentContext,
     feedbackContext,
     runOptions,
@@ -224,6 +224,11 @@ export async function runTaskSessionReview(
 
   const storedPlan = planStore.read(card.id);
   const scope = readTaskScope(project.id, card.id);
+  const previousFindings = cycleFindings?.length
+    ? cycleFindings
+    : record.reviewFindingHistory?.scopeRevision === scope?.revision
+      ? (record.reviewFindingHistory?.findings ?? cycleFindings)
+      : cycleFindings;
   const requirements =
     scope === null ? (storedPlan?.plan.requirements ?? []) : [taskScopeCriterion(scope)];
 

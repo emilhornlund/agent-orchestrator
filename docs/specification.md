@@ -477,6 +477,8 @@ counts.
   unchanged code.
 - Repair reports preserve per-item coverage, reasons, remaining work, and prerequisites. Partial,
   blocked, and disputed states must not be promoted to resolution by a writer's assertion.
+- Anchored material finding identities survive wording and line changes across correction cycles
+  within an attempt. Reopening a resolved finding requires fresh current-source evidence.
 - Exhaustion leads toward publishing the available implementation, not to `Failed` solely because
   quality findings remain.
 - Logs distinguish a negative verdict from review execution or parsing failures, summarize

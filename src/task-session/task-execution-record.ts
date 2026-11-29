@@ -772,6 +772,12 @@ const taskExecutionRecordSchema = z
       .optional(),
     validationRepair: validationRepairSchema.optional(),
     reviewRepair: reviewRepairSchema.optional(),
+    reviewFindingHistory: z
+      .strictObject({
+        scopeRevision: z.number().int().positive().safe().optional(),
+        findings: reviewRepairSchema.shape.findings.unwrap(),
+      })
+      .optional(),
     reviewRemediationFailure: z
       .strictObject({
         cycleId: nonBlankIdentifier,

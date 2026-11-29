@@ -1,5 +1,11 @@
 # Verification evidence
 
+## Task 10, 2026-11-29
+
+On `e799739` plus task 10 changes: 85 scope-compatible review, repair and persistence tests passed;
+typecheck passed. The new anchor test keeps the same ID across cycle name and line shifts while
+distinguishing two constructs in the same file. Legacy fingerprints remain unchanged.
+
 ## Task 09, 2026-11-29
 
 The repair parser accepts a complete 30-item blocked/partial report and rejects omissions and
