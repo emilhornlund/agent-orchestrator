@@ -7,6 +7,7 @@ import { getSessionLogPath } from "../logging/session-log.js";
 import type { FeedbackLedgerEntry } from "./feedback-ledger.js";
 import type { TaskPlan } from "./task-plan.js";
 import {
+  feedbackVerificationInputs,
   parseFeedbackVerificationResult,
   type FeedbackVerificationResult,
 } from "./feedback-verification.js";
@@ -178,7 +179,9 @@ export async function runTaskSessionFeedbackVerification(
       cardId: options.card.id,
       headSha,
       contentIdentity: identity,
-      actionableFeedbackIds: options.actionableFeedback.map((item) => `${item.kind}:${item.id}`),
+      actionableFeedbackIds: feedbackVerificationInputs(options.actionableFeedback).map(
+        ({ feedbackId }) => feedbackId,
+      ),
     });
   } catch (error) {
     throw new TaskSessionFeedbackVerificationError(
@@ -226,11 +229,13 @@ export async function runAdvisoryTaskSessionFeedbackVerification(
       cardId: options.card.id,
       headSha: head,
       contentIdentity: identity,
-      dispositions: options.actionableFeedback.map((entry) => ({
-        feedbackId: `${entry.kind}:${entry.id}`,
-        status: "uncertain" as const,
-        reason: "Independent AI feedback verification was inconclusive; human review required",
-      })),
+      dispositions: feedbackVerificationInputs(options.actionableFeedback).map(
+        ({ feedbackId }) => ({
+          feedbackId,
+          status: "uncertain" as const,
+          reason: "Independent AI feedback verification was inconclusive; human review required",
+        }),
+      ),
     };
   }
 }

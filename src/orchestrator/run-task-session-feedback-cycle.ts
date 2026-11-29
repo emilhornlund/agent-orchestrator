@@ -22,7 +22,10 @@ import type { ObservedTaskSessionReviewCard } from "./observe-task-session-revie
 import { runTaskSessionFeedbackRemediation } from "../task-session/run-task-session-feedback-remediation.js";
 import { runAdvisoryTaskSessionFeedbackVerification } from "../task-session/run-task-session-feedback-verification.js";
 import { publishVerifiedFeedbackReplies } from "../task-session/publish-verified-feedback-replies.js";
-import type { FeedbackVerificationResult } from "../task-session/feedback-verification.js";
+import {
+  applyFeedbackDispositions,
+  type FeedbackVerificationResult,
+} from "../task-session/feedback-verification.js";
 import { reconcileFeedbackRound } from "../task-session/reconcile-feedback-round.js";
 import { FeedbackLedgerStore } from "../task-session/feedback-ledger-store.js";
 import {
@@ -176,7 +179,10 @@ export function persistQualityEvidence(
   });
 }
 
-function toFeedbackEntries(observation: ObservedTaskSessionReviewCard): FeedbackLedgerEntry[] {
+function toFeedbackEntries(
+  observation: ObservedTaskSessionReviewCard,
+  previous: readonly FeedbackLedgerEntry[] = [],
+): FeedbackLedgerEntry[] {
   const entries: FeedbackLedgerEntry[] = [];
   const isHuman = (item: { author: string | null; authorIsBot?: boolean; body: string | null }) =>
     item.author !== null &&
@@ -184,6 +190,19 @@ function toFeedbackEntries(observation: ObservedTaskSessionReviewCard): Feedback
     !item.author.toLowerCase().endsWith("[bot]") &&
     item.author.toLowerCase() !== observation.automationActor?.toLowerCase();
   for (const review of observation.requestedChanges?.feedback.reviews ?? []) {
+    const retained =
+      review.supersededBody === undefined
+        ? undefined
+        : previous.find(
+            (entry) =>
+              entry.kind === "review" &&
+              entry.id === String(review.id) &&
+              entry.author === review.author &&
+              entry.isCurrent !== false &&
+              entry.body === review.supersededBody &&
+              entry.requests?.some((request) => request.status !== "verified-fixed"),
+          );
+    if (retained) entries.push({ ...retained, headSha: observation.headSha });
     if (isHuman(review) && review.body !== null && review.body.trim().length > 0) {
       entries.push({
         kind: "review",
@@ -292,7 +311,7 @@ export async function refreshCurrentTaskFeedback(options: {
     const result = await classifyCurrentFeedback({
       ...options,
       pullRequestUrl: options.observation.pullRequestUrl,
-      incoming: toFeedbackEntries(options.observation),
+      incoming: toFeedbackEntries(options.observation, previous?.entries),
       previous: previous?.entries ?? [],
       history: previous?.history ?? [],
       ...(checkpoint === undefined
@@ -1333,24 +1352,7 @@ export async function runTaskSessionFeedbackCycle(
       if (currentLedger === null)
         throw new Error("Feedback ledger disappeared during disposition verification");
       const byId = new Map(verification.dispositions.map((item) => [item.feedbackId, item]));
-      const entries = currentLedger.entries.map((entry) => {
-        const disposition = byId.get(`${entry.kind}:${entry.id}`);
-        if (disposition === undefined) return entry;
-        return disposition.status === "verified-fixed"
-          ? {
-              ...entry,
-              status: "verified" as const,
-              verificationEvidence: disposition.evidence,
-              resolution: disposition.status,
-              unresolvedReason: undefined,
-            }
-          : {
-              ...entry,
-              status: "escalated" as const,
-              unresolvedReason: disposition.reason,
-              resolution: disposition.status,
-            };
-      });
+      const entries = currentLedger.entries.map((entry) => applyFeedbackDispositions(entry, byId));
       ledgerStore.compareAndSwap(card.id, currentLedger.revision, {
         ...currentLedger,
         revision: currentLedger.revision + 1,
@@ -1638,7 +1640,9 @@ export async function runTaskSessionFeedbackCycle(
     if (latestLedger === null) throw new Error("Feedback ledger disappeared after publication");
     if (verification === undefined)
       throw new Error("Feedback publication did not verify its prepared head");
-    const attemptedKeys = new Set(verification.dispositions.map((item) => item.feedbackId));
+    const attemptedKeys = new Set(
+      verification.dispositions.map((item) => item.feedbackId.split("/ask:", 1)[0]),
+    );
     ledgerStore.compareAndSwap(card.id, latestLedger.revision, {
       ...latestLedger,
       revision: latestLedger.revision + 1,

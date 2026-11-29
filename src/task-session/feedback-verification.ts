@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { FeedbackLedgerEntry } from "./feedback-ledger.js";
 
 const dispositionSchema = z.discriminatedUnion("status", [
   z.strictObject({
@@ -29,6 +30,81 @@ const feedbackVerificationSchema = z.strictObject({
 
 export type FeedbackDisposition = z.infer<typeof dispositionSchema>;
 export type FeedbackVerificationResult = z.infer<typeof feedbackVerificationSchema>;
+
+export function feedbackVerificationInputs(entries: readonly FeedbackLedgerEntry[]) {
+  return entries.flatMap<FeedbackLedgerEntry & { feedbackId: string; requestedAction?: string }>(
+    (entry) => {
+      const providerId = `${entry.kind}:${entry.id}`;
+      return (
+        entry.requests?.map((request) => ({
+          ...entry,
+          feedbackId: `${providerId}/ask:${request.id}`,
+          requestedAction: request.quote,
+        })) ?? [{ ...entry, feedbackId: providerId }]
+      );
+    },
+  );
+}
+
+/** Verify each independently, then group reporting by the original provider item. */
+export function applyFeedbackDispositions(
+  entry: FeedbackLedgerEntry,
+  dispositions: ReadonlyMap<string, FeedbackDisposition>,
+): FeedbackLedgerEntry {
+  const providerId = `${entry.kind}:${entry.id}`;
+  let disposition = dispositions.get(providerId);
+  let requests = entry.requests;
+  if (requests) {
+    if (!requests.some((request) => dispositions.has(`${providerId}/ask:${request.id}`)))
+      return entry;
+    requests = requests.map((request) => {
+      const result = dispositions.get(`${providerId}/ask:${request.id}`);
+      if (result === undefined) return request;
+      return result.status === "verified-fixed"
+        ? { ...request, status: result.status, evidence: result.evidence, reason: undefined }
+        : { ...request, status: result.status, reason: result.reason, evidence: [] };
+    });
+    const fixed = requests.filter((request) => request.status === "verified-fixed");
+    disposition =
+      fixed.length === requests.length
+        ? {
+            feedbackId: providerId,
+            status: "verified-fixed",
+            evidence: fixed.flatMap((request) => request.evidence),
+          }
+        : {
+            feedbackId: providerId,
+            status: requests.some((request) => request.status === "unresolved")
+              ? "unresolved"
+              : "uncertain",
+            reason: `${fixed.length} of ${requests.length} asks verified. Remaining: ${requests
+              .filter((request) => request.status !== "verified-fixed")
+              .map(
+                (request) =>
+                  `${request.quote.slice(0, 250)} — ${request.reason ?? "not yet verified"}`,
+              )
+              .join("; ")
+              .slice(0, 1_500)}`,
+          };
+  }
+  if (!disposition) return entry;
+  const updated = { ...entry, ...(requests === undefined ? {} : { requests }) };
+  return disposition.status === "verified-fixed"
+    ? {
+        ...updated,
+        status: "verified",
+        verificationEvidence: disposition.evidence,
+        resolution: disposition.status,
+        unresolvedReason: undefined,
+      }
+    : {
+        ...updated,
+        status: "escalated",
+        resolution: disposition.status,
+        unresolvedReason: disposition.reason,
+        verificationEvidence: [],
+      };
+}
 
 export interface FeedbackVerificationExpectations {
   projectId: string;

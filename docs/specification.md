@@ -542,6 +542,8 @@ context.
   eligible.
 - Retain inline parent review and reply identities, original/current commits and supplied
   timestamps. Label a parent-review timestamp fallback explicitly when no comment date is known.
+- Reliably separable requests in a composite item keep stable source quotes and individual outcomes.
+  Aggregate replies preserve partial fulfillment; withdrawn or deleted items are not replayed.
 - Edited comments are read in their latest form, and deleted or superseded comments are not treated
   as active requests.
 - Previously handled feedback remains traceable without automatically restarting completed work.

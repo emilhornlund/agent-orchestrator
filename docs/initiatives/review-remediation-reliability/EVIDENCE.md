@@ -1,5 +1,12 @@
 # Verification evidence
 
+## Task 14, 2026-11-29
+
+Candidate based on `7d84e32`: 49 focused feedback, classification, ledger and verification tests
+passed, plus typecheck. A four-ask fixture verifies three fixes, keeps exactly one outstanding ask,
+and groups the report under the original provider ID. Literal source anchors and active inventory
+prevent an ordinary vote from silently discarding a still-present request.
+
 ## Task 13, 2026-11-29
 
 Phase 3 gate at `8296a54`: `yarn validate` and `yarn build` exit 0 (201 files, 3364 tests). Phase 2

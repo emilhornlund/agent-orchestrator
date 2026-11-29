@@ -250,6 +250,9 @@ the final outcome.
   remediation.
 - The orchestrator collects all outstanding actionable feedback, including review summaries, inline
   comments, and general PR comments, retaining file and line context when available.
+- Distinct requests in one provider item retain their own fulfillment evidence and disposition. A
+  superseding vote does not by itself discard an outstanding request. Replies must summarize
+  partially fulfilled requests accurately in the original provider conversation.
 - Preserve explicit human scope clarifications with the verified request revision. Supply the same
   narrow scope context to later correction and verification stages; accepting partial work does not
   establish that omitted requirements were implemented.

@@ -43,6 +43,19 @@ const feedbackEntrySchema = z.strictObject({
     .optional(),
   requestRevision: z.number().int().nonnegative().safe().optional(),
   scopeEffect: feedbackScopeEffectSchema.optional(),
+  requests: z
+    .array(
+      z.strictObject({
+        id: z.string().regex(/^[a-f0-9]{16}$/u),
+        quote: z.string().min(1).max(4_000),
+        status: z.enum(["pending", "verified-fixed", "unresolved", "uncertain"]),
+        evidence: z.array(z.string().min(1)),
+        reason: z.string().min(1).optional(),
+      }),
+    )
+    .min(2)
+    .max(20)
+    .optional(),
   supersedes: z
     .array(
       z.strictObject({
@@ -85,6 +98,21 @@ const feedbackLedgerSchema = z
     const keys = new Set<string>();
     for (const [index, entry] of ledger.entries.entries()) {
       const key = `${entry.kind}:${entry.id}`;
+      if (
+        entry.requests &&
+        (new Set(entry.requests.map(({ id }) => id)).size !== entry.requests.length ||
+          entry.requests.some(
+            (request) =>
+              !entry.body.includes(request.quote) ||
+              (request.status === "verified-fixed" && request.evidence.length === 0),
+          ))
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["entries", index, "requests"],
+          message:
+            "Every sub-request needs a unique identity, exact source quote and evidence for a verified fix",
+        });
       if (
         entry.scopeEffect &&
         (!entry.body.includes(entry.scopeEffect.quote) ||

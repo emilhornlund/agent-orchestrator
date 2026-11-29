@@ -267,6 +267,8 @@ export interface PullRequestReview {
   inlineComments: InlineReviewComment[];
   source?: "current-head" | "carried-forward";
   supersessionOnly?: boolean;
+  /** Still present upstream, but no longer the current review verdict. */
+  supersededBody?: string;
 }
 
 interface PullRequestReviewListItem {
@@ -3268,6 +3270,9 @@ export class GitHubClient {
             ? null
             : review.body,
         ...(supersessionOnly ? { supersessionOnly: true } : {}),
+        ...(historical && review.state !== "DISMISSED" && review.body !== null && !supersessionOnly
+          ? { supersededBody: review.body }
+          : {}),
         ...(includeDiscussions && review.commitId !== pullRequest.headRefOid
           ? { source: "carried-forward" as const }
           : {}),

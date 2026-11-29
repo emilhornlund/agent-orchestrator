@@ -58,6 +58,7 @@ export function buildTaskSessionFeedbackRemediationPrompt(
     "Inspect the current code and tests in this worktree before making changes; do not assume prior feedback or implementation context is still accurate.",
     "Pending actionable feedback (all items must remain represented until independently verified):",
     JSON.stringify(input.actionableFeedback, null, 2),
+    "If a provider item has requests, handle each unverified literal ask independently. Preserve previously verified behavior and do not treat the whole body as resolved when only some requests are fixed.",
     ...taskSessionRepositoryGuidance,
     "Make only changes needed to address these feedback items while preserving the original task scope. Treat any plan as advisory. Leave changes in the worktree for orchestrator-owned validation, coverage, and independent review.",
     "Do not run Git commands or invoke GitHub tools. Do not create commits, change branches, push, open pull requests, reply to comments, or resolve threads; the orchestrator owns all Git and GitHub operations.",
