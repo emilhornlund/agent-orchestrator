@@ -1,5 +1,17 @@
 # Decisions
 
+## D18a — Reap adopted children during managed execution
+
+The #280 replay found accumulated exited processes in the runtime's PID namespace, and retained
+validation runs show Git and Node unable to spawn. This is a containment lifetime defect, not an
+independent review finding. A reaping shell stays PID 1 while the existing supervisor retains the
+payload's exact result and private signal channel. Keeping the namespace-init wait preserves kernel
+teardown before close and requires no new executable dependency. Guard the new process placement
+before dispatch; preserve the writable sandbox, trusted stdin, external evidence schema, and scope
+of signals. No change to configured checks, their interpretation, or repair budgets. Relevant
+criteria: `REQ-REC-005` AC-01 and AC-04, `REQ-REC-006` AC-01, `REQ-ENV-001` AC-01, and `REQ-VAL-001`
+AC-01. See the adopted-child and existing termination/adapter fixtures.
+
 ## D03 — Scope clarifications use classified GitHub evidence
 
 In #785 the scope was refined by explicit human review text, then omitted from nested repair. Rather

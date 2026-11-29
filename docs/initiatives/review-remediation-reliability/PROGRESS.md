@@ -1,11 +1,13 @@
 # Progress
 
-Status: All six phases verified. Task 18 live qualification and cleanup complete.
+Status: All six phases implemented. Expanded Task 18 qualification is in progress on
+[PR #281](https://github.com/emilhornlund/agent-orchestrator/pull/281).
 
 Branch: `fix/review-remediation-reliability`, prepared documentation baseline `045c9a2`.
 
-Next action: publish this branch as one consolidated initiative PR. Reconcile by exact head before
-retrying any GitHub creation request.
+Next action: correct and retest the reproduced process reaping defect before dispatching a new
+qualification card. Keep the managed target at its configured `main`; use the existing isolated
+Podman candidate for live work.
 
 ## Task status
 
@@ -43,9 +45,10 @@ retrying any GitHub creation request.
 
 ## Blockers / interrupted operations
 
-No remaining implementation or qualification blocker. The managed repository's configured local
-validation failed in the second disposable correction even though GitHub's exact-head CI passed. The
-observed draft state retained that result; see [EVIDENCE.md](EVIDENCE.md).
+The managed repository's configured local validation failed in the second disposable correction even
+though GitHub CI passed on the identical source tree. Retained runs show process launch failures;
+the isolated replay reproduced a buildup of unreaped children. See [EVIDENCE.md](EVIDENCE.md) for
+the diagnosis and its limits. The observed draft correctly retained the local result.
 
 ## Resume checkpoint
 
@@ -53,5 +56,5 @@ Candidate `0b0feb5` verified two live feedback rounds on #280 and recovered the 
 already-pushed commit after worker replacement. Second-round head `e6a1ff6e1ac0` passed GitHub CI.
 The test PR is closed unmerged, the card is archived after verified Backlog/slot release, and the
 isolated worker is stopped with its evidence volumes retained. No E2E mutation is outstanding.
-Preserve the test evidence; do not replay the qualification requests. The remaining authorized
-GitHub mutation is the consolidated initiative PR for `fix/review-remediation-reliability`.
+Preserve the test evidence; do not replay those qualification requests. Update existing initiative
+PR #281 after follow-up verification.

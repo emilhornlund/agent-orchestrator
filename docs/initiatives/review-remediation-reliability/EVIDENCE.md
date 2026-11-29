@@ -1,5 +1,34 @@
 # Verification evidence
 
+## Expanded qualification: #280 validation investigation, 2026-11-29
+
+- #280 changed only its disposable Markdown file relative to `1755cbea`. GitHub's Actions job for
+  `e6a1ff6e1ac0` checked out merge ref `f640e8b2b0d1`; it has the same tree
+  `82f2f4ae688e71c50c5d4e3bf2fabf1490ff549f` as the PR head. Its Ubuntu runner with Bubblewrap
+  0.11.1 passed 3,321 tests, including all 44 lifecycle cases.
+- The isolated local worker recorded nonzero exits for the same configured command. Executions
+  `35f39560-8494-44e5-b91c-542e11568bfa` and `51102dde-a7ec-4b59-9cba-92eb71aa7dc8` failed before
+  the expected CI correction was observed in the `ciReviewRecovery=unknown` fixture. Execution
+  `760dbd56-eaa1-46db-8478-15cfcafe1c9b` shows `spawn git EAGAIN` in the same lifecycle cases and
+  failures to spawn Vitest workers. Execution `b787a757-c5f2-4c79-b9db-31fa00255dc1` has additional
+  Git and Node `EAGAIN` failures. The two assertion-only runs retained no fixture health trace, so
+  their exact failed spawn or checkpoint cannot be distinguished retrospectively.
+- A clean detached copy of `e6a1ff6e1ac0` ran the exact `unknown` case through the deployed
+  `CommandRunner` in image `a63743180f38`, with Podman CPU, memory, PID and namespace settings
+  matched. The case passed alone (one pass, 43 skipped, 89 PID slots at peak and zero PID limit
+  events). The full configured command also exited 0 in a fresh container, but accumulated 930
+  zombie children (916 Git) under the validation namespace's Node PID 1 at one sample and reached at
+  least 1,606 of 2,048 PID slots. A process that exits under an intermediate parent is adopted by
+  the namespace init; the Node supervisor waits for its own payload but does not reap these adopted
+  children. This explains how local validation can lose Git dispatches even when the exact source
+  and individual test are sound. No production credentials, volumes or provider mutations were
+  needed for the replay.
+
+- The regression fixture keeps a real managed command alive while a detached grandchild is adopted
+  by namespace PID 1 and exits. It failed on `a27e912` with the old supervisor. It passed with the
+  new init alongside 66 existing tests for cancellation, payload status, writable isolation,
+  restart, and containment across all command families. `yarn build` exited 0.
+
 ## Final candidate and deterministic gate, 2026-11-29
 
 - Product revision `0b0feb5`: `yarn validate` exit 0 (204 files, 3371 tests) and `yarn build`

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runTaskResources } from "../task-session/task-resources.js";
 import type { ProjectRunAuthority } from "../task-session/project-run-authority.js";
-import { processSupervisorPath } from "../process/contained-process.js";
+import { processSupervisorPath, supervisedPayloadArguments } from "../process/contained-process.js";
 
 /** Mount only execution dependencies and the owned worktree, never the host root.
  * Git metadata stays read-only: commits and refs belong to the orchestrator. */
@@ -176,10 +176,7 @@ export function isolatedOpenCodeDispatch(
     "--chdir",
     cwd,
     "--",
-    process.execPath,
-    processSupervisorPath,
-    "opencode",
-    ...arguments_,
+    ...supervisedPayloadArguments("opencode", arguments_),
   );
   environment.TMPDIR = "/tmp/opencode";
   return { command: "bwrap", args };

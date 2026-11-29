@@ -10,6 +10,29 @@ export const processSupervisorPath = fileURLToPath(
   new URL("../../scripts/contained-process-supervisor.mjs", import.meta.url),
 );
 
+// The shell reaps adopted children while waiting for the status supervisor.
+// Keep the explicit stdin duplicate: a non-interactive shell otherwise gives
+// background commands /dev/null, including OpenCode prompt delivery via stdin.
+const namespaceInit = `[ "$$" -eq 1 ] || exit 125
+exec 5<&0
+"$@" <&5 5<&- &
+exec 5<&-
+wait "$!"`;
+
+export function supervisedPayloadArguments(command: string, args: readonly string[]): string[] {
+  return [
+    "/bin/sh",
+    "-c",
+    namespaceInit,
+    "agent-orchestrator-namespace-init",
+    process.execPath,
+    processSupervisorPath,
+    fs.readlinkSync("/proc/self/ns/pid"),
+    command,
+    ...args,
+  ];
+}
+
 // Resolve the service's containment binary before any task-specific environment
 // is installed. A task PATH must not replace the process supervisor.
 function resolveBubblewrap(): string | undefined {
@@ -74,10 +97,7 @@ export function containedProcess(
       "/proc",
       ...(rootIsReadOnly() ? ["--remount-ro", "/"] : []),
       "--",
-      process.execPath,
-      processSupervisorPath,
-      command,
-      ...args,
+      ...supervisedPayloadArguments(command, args),
     ],
   };
 }
