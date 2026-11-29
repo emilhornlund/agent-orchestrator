@@ -772,6 +772,181 @@ describe("runTaskSessionReviewWithRepairs", () => {
     expect(result.record.reviewRepair?.status).toBe("passed");
   });
 
+  it.each([
+    "environment",
+    "recovered-check",
+    "wording-only",
+    "still-blocked",
+    "missing-proof",
+  ] as const)(
+    "reconsiders blocked work after a documented prerequisite change with identical source (%s)",
+    async (change) => {
+      const f = fixture();
+      const unchanged = f.identity;
+      const oldEnvironment = "a".repeat(64);
+      const newEnvironment = ["environment", "still-blocked"].includes(change)
+        ? "b".repeat(64)
+        : oldEnvironment;
+      let executedChecks = 0;
+      const installCheck = (
+        store: TaskExecutionStore,
+        environmentIdentity: string,
+        passed: boolean,
+        observed = true,
+      ) => {
+        const record = store.read("card")!;
+        store.compareAndSwap("card", record.revision, {
+          ...record,
+          revision: record.revision + 1,
+          validationRepair: {
+            cycleId: "validation",
+            status: passed ? "passed" : "exhausted",
+            maxAttempts: 0,
+            evidence: {
+              command: "yarn validate",
+              startedAt: "2026-10-24T09:00:00.000Z",
+              completedAt: "2026-10-24T09:01:00.000Z",
+              diagnostic: passed ? "Dependency responded" : "Dependency was unavailable",
+              exitCode: passed ? 0 : 1,
+              status: passed ? "passed" : "failed",
+              contentIdentity: unchanged,
+              environmentIdentity,
+              ...(observed
+                ? { executionId: `00000000-0000-4000-8000-00000000000${++executedChecks}` }
+                : {}),
+            },
+          },
+        });
+      };
+      installCheck(f.store, oldEnvironment, false);
+      const finding = {
+        kind: "defect" as const,
+        summary: "The lookup does not handle an unavailable dependency",
+        detail: "It throws instead of using the agreed fallback.",
+        requirementIds: ["REQ-1"],
+        basis: {
+          anchor: "lookup-fallback",
+          evidence: "The configured check reproduced the failure.",
+          impact: "The lookup does not return a result.",
+          actionability: "actionable" as const,
+        },
+      };
+      const common = {
+        projectId: "project",
+        cardId: "card",
+        operationKey: "operation",
+        expectedPrimarySessionId: "primary-session",
+        maxAttempts: 1,
+        getCurrentContentIdentity: async () => f.identity,
+        rerunQuality: async () => undefined,
+      };
+      const initial = await runTaskSessionReviewWithRepairs({
+        ...common,
+        store: f.store,
+        rerunQuality: async () => {
+          // The blocked disposition must retain the environment at reservation,
+          // even when the ensuing validation already observes the new one.
+          if (change === "environment") installCheck(f.store, newEnvironment, false);
+        },
+        runReview: async () => ({
+          contentIdentity: unchanged,
+          review: { ...f.makeReview("fail"), scopeRevision: 1, blockingFindings: [finding] },
+        }),
+        repair: async (review) => ({
+          version: 1,
+          findingDispositions: [
+            {
+              findingId: review.blockingFindings[0]!.id!,
+              status: "blocked",
+              rationale: "The dependency cannot be exercised in the current environment.",
+              prerequisite: "A working dependency connection.",
+            },
+          ],
+          requirementDispositions: [],
+        }),
+      });
+      expect(initial.record.reviewRepair?.stopReason).toBe("no-change");
+      expect(initial.attempts).toBe(1);
+      const retained = initial.record.reviewRepair!.findings![0]!;
+      expect(retained.primaryDisposition).toMatchObject({
+        status: "blocked",
+        reviewedContentIdentity: unchanged,
+      });
+
+      const store = new TaskExecutionStore(path.join(root, "state"), f.project);
+      if (change !== "environment")
+        installCheck(
+          store,
+          newEnvironment,
+          change === "recovered-check" || change === "missing-proof",
+          change !== "missing-proof",
+        );
+      // Supply a fresh, authorized review episode with the saved finding. Both
+      // source snapshots and its stable material ID are identical at decision time.
+      const checkpoint = store.read("card")!;
+      store.compareAndSwap("card", checkpoint.revision, {
+        ...checkpoint,
+        revision: checkpoint.revision + 1,
+        reviewFindingHistory: { scopeRevision: 1, findings: [retained] },
+      });
+      const repair = vi.fn(async () => f.advanceIdentity());
+      const runReview = vi.fn(async () => {
+        const changed = f.identity !== unchanged;
+        return {
+          contentIdentity: f.identity,
+          review: {
+            ...f.makeReview(changed ? "pass" : "fail"),
+            scopeRevision: 1,
+            blockingFindings: changed
+              ? []
+              : [
+                  {
+                    ...finding,
+                    id: retained.id,
+                    basis:
+                      change === "still-blocked"
+                        ? {
+                            ...finding.basis,
+                            actionability: "blocked" as const,
+                            prerequisite: "Dependency still unavailable.",
+                          }
+                        : {
+                            ...finding.basis,
+                            evidence: "Rephrased diagnostic for the same behavior.",
+                          },
+                  },
+                ],
+            previousFindingAssessments: [
+              {
+                findingId: retained.id,
+                status: changed ? ("resolved" as const) : ("unresolved" as const),
+              },
+            ],
+          },
+        };
+      });
+      const options = {
+        ...common,
+        store,
+        reviewCycleId: "next-authorized-review",
+        repair,
+        runReview,
+      };
+      const allowed = change === "environment" || change === "recovered-check";
+      const result = await runTaskSessionReviewWithRepairs(options);
+      expect(repair).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(result.attempts).toBe(allowed ? 1 : 0);
+      expect(result.review.verdict).toBe(allowed ? "pass" : "fail");
+      if (!allowed) expect(result.record.reviewRepair?.stopReason).toBe("blocked-prerequisite");
+      await runTaskSessionReviewWithRepairs({
+        ...options,
+        store: new TaskExecutionStore(path.join(root, "state"), f.project),
+      });
+      expect(repair).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(runReview).toHaveBeenCalledTimes(allowed ? 2 : 1);
+    },
+  );
+
   it("resolves two material findings across partial repairs without replacing their IDs or replaying them", async () => {
     const f = fixture();
     const file = path.join(f.project.repository.path, "fixture.ts");

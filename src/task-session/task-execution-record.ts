@@ -492,6 +492,13 @@ const validationRepairSchema = z
     }
   });
 
+const reviewPrerequisiteObservationSchema = z.strictObject({
+  check: z.enum(["validation", "coverage"]),
+  environmentIdentity: z.string().regex(/^[a-f0-9]{64}$/u),
+  executionId: nonBlankIdentifier,
+  passed: z.boolean(),
+});
+
 const reviewRepairSchema = z.strictObject({
   cycleId: nonBlankIdentifier,
   status: z.enum(["active", "passed", "exhausted", "stopped"]),
@@ -511,6 +518,7 @@ const reviewRepairSchema = z.strictObject({
     .strictObject({
       operationId: nonBlankIdentifier,
       pass: z.number().int().positive().safe(),
+      prerequisiteObservation: reviewPrerequisiteObservationSchema.optional(),
       promptArtifact: z
         .strictObject({
           reference: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
@@ -560,6 +568,7 @@ const reviewRepairSchema = z.strictObject({
               .string()
               .regex(/^[a-f0-9]{64}$/u)
               .optional(),
+            prerequisiteObservation: reviewPrerequisiteObservationSchema.optional(),
             ...primaryDispositionShape,
           })
           .optional(),

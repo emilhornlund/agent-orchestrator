@@ -466,6 +466,38 @@ function updateFindingLedger(
   };
 }
 
+type PrerequisiteObservation = NonNullable<
+  NonNullable<TrackedFinding["primaryDisposition"]>["prerequisiteObservation"]
+>;
+
+function observedPrerequisite(
+  record: TaskExecutionRecord,
+  contentIdentity: string,
+): PrerequisiteObservation | undefined {
+  for (const check of ["validation", "coverage"] as const) {
+    const evidence =
+      check === "validation"
+        ? record.validationRepair?.evidence
+        : record.validationRepair?.coverageEvidence;
+    if (
+      evidence?.contentIdentity === contentIdentity &&
+      evidence.command.trim() &&
+      evidence.environmentIdentity &&
+      evidence.executionId &&
+      ((evidence.status === "passed" && evidence.exitCode === 0) ||
+        (evidence.status === "failed" && evidence.exitCode !== null && evidence.exitCode !== 0))
+    ) {
+      return {
+        check,
+        environmentIdentity: evidence.environmentIdentity,
+        executionId: evidence.executionId,
+        passed: evidence.status === "passed",
+      };
+    }
+  }
+  return undefined;
+}
+
 function prerequisiteIdentity(
   finding: Pick<TrackedFinding, "basis">,
   environment?: string,
@@ -481,18 +513,30 @@ export function routeReviewSourceWork(
   review: ImplementationReviewResult,
   findings: readonly TrackedFinding[],
   environment?: string,
+  observed?: PrerequisiteObservation,
 ) {
   const actionable = review.blockingFindings.filter((finding) => {
     if (finding.basis?.actionability === "blocked") return false;
     const prior = findings.find((candidate) => candidate.id === finding.id)?.primaryDisposition;
-    const samePrerequisite =
-      prior?.prerequisiteIdentity !== undefined &&
-      prior.prerequisiteIdentity === prerequisiteIdentity(finding, environment);
+    if (!prior || (prior.status !== "blocked" && prior.status !== "verification-needed"))
+      return true;
+    if (prior.scopeRevision !== review.scopeRevision) return true;
+    const before = prior.prerequisiteObservation;
+    if (
+      before !== undefined &&
+      observed !== undefined &&
+      before.check === observed.check &&
+      before.executionId !== observed.executionId &&
+      (before.environmentIdentity !== observed.environmentIdentity ||
+        (!before.passed && observed.passed))
+    )
+      return true;
+    // The original combined digest is not enough on unchanged source: its
+    // different value could be caused only by reworded model evidence.
     return (
-      !prior ||
-      !(prior.status === "blocked" || prior.status === "verification-needed") ||
-      (prior.reviewedContentIdentity !== review.reviewedContentIdentity && !samePrerequisite) ||
-      prior.scopeRevision !== review.scopeRevision
+      prior.reviewedContentIdentity !== review.reviewedContentIdentity &&
+      (prior.prerequisiteIdentity === undefined ||
+        prior.prerequisiteIdentity !== prerequisiteIdentity(finding, environment))
     );
   });
   const requirements = review.requirementAssessments.filter((assessment) => {
@@ -519,6 +563,7 @@ async function completePrimaryRepair(
   operationId: string,
   outcome: ReviewRepairOutcome,
   afterIdentity: string,
+  prerequisiteObservation?: PrerequisiteObservation,
 ): Promise<{
   record: TaskExecutionRecord;
   noChange: boolean;
@@ -583,8 +628,13 @@ async function completePrimaryRepair(
                 scopeRevision: review.scopeRevision,
                 prerequisiteIdentity: prerequisiteIdentity(
                   finding,
-                  latest.validationRepair?.evidence?.environmentIdentity,
+                  prerequisiteObservation?.environmentIdentity ??
+                    latest.validationRepair?.evidence?.environmentIdentity,
                 ),
+                ...(prerequisiteObservation !== undefined &&
+                (disposition.status === "blocked" || disposition.status === "verification-needed")
+                  ? { prerequisiteObservation }
+                  : {}),
                 status: disposition.status,
                 rationale: disposition.rationale,
                 remainingWork: disposition.remainingWork,
@@ -910,6 +960,7 @@ export async function runTaskSessionReviewWithRepairs(
         active.operationId,
         outcome,
         afterRepairIdentity,
+        active.prerequisiteObservation,
       );
       record = completed.record;
       logReviewDiagnostic(options, "remediation-completed", {
@@ -1057,10 +1108,12 @@ export async function runTaskSessionReviewWithRepairs(
       return { ...trackedRound, attempts, record };
     }
 
+    const prerequisiteObservation = observedPrerequisite(record, round.contentIdentity);
     const sourceWork = routeReviewSourceWork(
       ledger.review,
       ledger.findings,
       record.validationRepair?.evidence?.environmentIdentity,
+      prerequisiteObservation,
     );
     if (sourceWork.actionable.length === 0 && sourceWork.requirements.length === 0) {
       record = updateRecord(options.store, record, {
@@ -1108,6 +1161,7 @@ export async function runTaskSessionReviewWithRepairs(
           operationId,
           pass: repairAttempt,
           promptArtifact,
+          ...(prerequisiteObservation === undefined ? {} : { prerequisiteObservation }),
         },
       },
     });
@@ -1136,6 +1190,7 @@ export async function runTaskSessionReviewWithRepairs(
         operationId,
         outcome,
         afterRepairIdentity,
+        prerequisiteObservation,
       );
       record = completed.record;
       logReviewDiagnostic(options, "remediation-completed", {
