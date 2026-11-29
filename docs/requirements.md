@@ -253,6 +253,9 @@ the final outcome.
 - Distinct requests in one provider item retain their own fulfillment evidence and disposition. A
   superseding vote does not by itself discard an outstanding request. Replies must summarize
   partially fulfilled requests accurately in the original provider conversation.
+- Reuse independent feedback verification across commit only when the request, original parent,
+  candidate bytes, scope and relevant evidence still match. Conflicting results on the same evidence
+  are not silently overwritten or reported as fixed.
 - Preserve explicit human scope clarifications with the verified request revision. Supply the same
   narrow scope context to later correction and verification stages; accepting partial work does not
   establish that omitted requirements were implemented.

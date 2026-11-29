@@ -1,12 +1,68 @@
 import { expect, it } from "vitest";
 import {
   applyFeedbackDispositions,
+  feedbackVerificationBinding,
   feedbackVerificationInputs,
+  reconcileFeedbackVerification,
 } from "../src/task-session/feedback-verification.js";
 import {
   isOutstandingFeedback,
   type FeedbackLedgerEntry,
 } from "../src/task-session/feedback-ledger.js";
+
+it("reuses unchanged requests and evidence, invalidates edited requests, and preserves disagreement", () => {
+  const sha = "a".repeat(40);
+  const entry: FeedbackLedgerEntry = {
+    kind: "review",
+    id: "1",
+    author: "reviewer",
+    body: "Describe retries.",
+    status: "pending",
+    actionability: "actionable",
+    requestRevision: 1,
+    createdAt: "2026-11-29T10:00:00.000Z",
+    updatedAt: null,
+    verificationEvidence: [],
+  };
+  const input = {
+    entries: [entry],
+    parentHead: sha,
+    scope: [],
+    quality: {
+      currentContentIdentity: `sha256:${"b".repeat(64)}`,
+      validation: null,
+      coverage: null,
+      review: null,
+    },
+  };
+  const binding = feedbackVerificationBinding(input);
+  expect(
+    feedbackVerificationBinding({ ...input, entries: [{ ...entry, status: "verified" }] }),
+  ).toEqual(binding);
+  expect(
+    feedbackVerificationBinding({
+      ...input,
+      entries: [{ ...entry, body: "Describe retries and deadlines.", requestRevision: 2 }],
+    }).request,
+  ).not.toBe(binding.request);
+  const previous = {
+    version: 1 as const,
+    projectId: "p",
+    cardId: "c",
+    headSha: sha,
+    contentIdentity: input.quality.currentContentIdentity,
+    dispositions: [
+      { feedbackId: "review:1", status: "verified-fixed" as const, evidence: ["docs/retries.md"] },
+    ],
+  };
+  expect(
+    reconcileFeedbackVerification(previous, {
+      ...previous,
+      headSha: "c".repeat(40),
+      dispositions: [{ feedbackId: "review:1", status: "unresolved", reason: "Missing deadline" }],
+    }),
+  ).toMatchObject({ dispositions: [{ feedbackId: "review:1", status: "uncertain" }] });
+});
 
 it("keeps a single outstanding ask after three independently verified fixes in one provider review", () => {
   const quotes = [

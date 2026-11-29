@@ -817,6 +817,14 @@ const taskExecutionRecordSchema = z
       .optional(),
     ciRepair: ciRepairSchema.optional(),
     feedbackRemediation: feedbackRemediationSchema.optional(),
+    feedbackVerificationCheckpoint: z
+      .strictObject({
+        operationId: nonBlankIdentifier,
+        request: z.string().regex(/^[a-f0-9]{64}$/u),
+        evidence: z.string().regex(/^[a-f0-9]{64}$/u),
+        artifact: primaryOperationSchema.shape.resultArtifact.unwrap(),
+      })
+      .optional(),
     expectedTrelloListId: nonBlankIdentifier.optional(),
     feedbackCardMove: z
       .strictObject({

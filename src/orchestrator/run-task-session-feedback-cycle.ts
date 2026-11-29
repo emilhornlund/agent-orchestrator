@@ -24,8 +24,13 @@ import { runAdvisoryTaskSessionFeedbackVerification } from "../task-session/run-
 import { publishVerifiedFeedbackReplies } from "../task-session/publish-verified-feedback-replies.js";
 import {
   applyFeedbackDispositions,
+  feedbackVerificationBinding,
+  feedbackVerificationInputs,
+  parseFeedbackVerificationResult,
+  reconcileFeedbackVerification,
   type FeedbackVerificationResult,
 } from "../task-session/feedback-verification.js";
+import { verifiedFeedbackScopeLines } from "../opencode/task-scope-prompt.js";
 import { reconcileFeedbackRound } from "../task-session/reconcile-feedback-round.js";
 import { FeedbackLedgerStore } from "../task-session/feedback-ledger-store.js";
 import {
@@ -1347,12 +1352,39 @@ export async function runTaskSessionFeedbackCycle(
       coverage: quality.coverage,
       review: finalReview.review,
     };
-    const persistVerification = (verification: FeedbackVerificationResult): void => {
+    const originalRequests = new Map(
+      actionableFeedback.map((entry) => [`${entry.kind}:${entry.id}`, entry]),
+    );
+    const requestStillMatches = (entry: FeedbackLedgerEntry) => {
+      const baseline = originalRequests.get(`${entry.kind}:${entry.id}`);
+      return (
+        baseline &&
+        entry.isCurrent !== false &&
+        entry.body === baseline.body &&
+        entry.sourceRevision === baseline.sourceRevision &&
+        entry.requestRevision === baseline.requestRevision
+      );
+    };
+    const bindVerification = (quality: VerifiedPublicationDecisionInput) =>
+      feedbackVerificationBinding({
+        entries: actionableFeedback,
+        parentHead: observation.headSha,
+        quality,
+        scope: verifiedFeedbackScopeLines(project.id, card.id),
+      });
+    const persistVerification = (
+      verification: FeedbackVerificationResult,
+      quality: VerifiedPublicationDecisionInput,
+      previous?: FeedbackVerificationResult,
+      observed?: FeedbackVerificationResult,
+    ): void => {
       const currentLedger = ledgerStore.read(card.id);
       if (currentLedger === null)
         throw new Error("Feedback ledger disappeared during disposition verification");
       const byId = new Map(verification.dispositions.map((item) => [item.feedbackId, item]));
-      const entries = currentLedger.entries.map((entry) => applyFeedbackDispositions(entry, byId));
+      const entries = currentLedger.entries.map((entry) =>
+        requestStillMatches(entry) ? applyFeedbackDispositions(entry, byId) : entry,
+      );
       ledgerStore.compareAndSwap(card.id, currentLedger.revision, {
         ...currentLedger,
         revision: currentLedger.revision + 1,
@@ -1360,6 +1392,16 @@ export async function runTaskSessionFeedbackCycle(
           Math.max(Date.now(), Date.parse(currentLedger.updatedAt) + 1),
         ).toISOString(),
         entries,
+      });
+      const current = taskStore.read(card.id);
+      if (current === null) throw new Error("Feedback verification lost its owned checkpoint");
+      const artifact = taskStore.writePrimaryResultArtifact(`${operationId}:verification`, {
+        verification,
+        previous,
+        observed,
+      });
+      updateRecord(taskStore, current, {
+        feedbackVerificationCheckpoint: { operationId, ...bindVerification(quality), artifact },
       });
     };
     let verification: FeedbackVerificationResult | undefined;
@@ -1381,7 +1423,7 @@ export async function runTaskSessionFeedbackCycle(
         openCode,
         runOptions: reviewRunOptions(project, signal),
       });
-      persistVerification(verification);
+      persistVerification(verification, qualityEvidence);
     }
     if (!decideHumanReviewPublication(qualityEvidence, undefined).allowed) {
       throw new Error("Feedback publication evidence does not match the current source");
@@ -1588,22 +1630,63 @@ export async function runTaskSessionFeedbackCycle(
         if (!decideHumanReviewPublication(latestQuality, undefined).allowed)
           throw new Error("Prepared feedback publication source evidence changed");
         const preparedHeadSha = await git.getHeadSha(worktreePath);
-        const latestVerification = await runAdvisoryTaskSessionFeedbackVerification({
-          project,
-          card,
-          expectedBranch: record.expectedBranch!,
-          expectedHeadSha: preparedHeadSha,
-          feedbackParentSha: observation.headSha,
-          worktreePath,
-          ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
-          actionableFeedback,
-          qualityEvidence: latestQuality,
-          git,
-          openCode,
-          runOptions: reviewRunOptions(project, signal),
-        });
-        verification = latestVerification;
-        persistVerification(latestVerification);
+        const retained = taskStore.read(card.id)?.feedbackVerificationCheckpoint;
+        const binding = bindVerification(latestQuality);
+        let retainedVerification: FeedbackVerificationResult | undefined;
+        if (retained?.operationId === operationId && retained.request === binding.request) {
+          try {
+            const saved = taskStore.readPrimaryResultArtifact(retained.artifact.reference) as {
+              verification?: unknown;
+            };
+            const candidate = saved.verification as FeedbackVerificationResult | undefined;
+            if (
+              candidate &&
+              (candidate.headSha === observation.headSha || candidate.headSha === preparedHeadSha)
+            )
+              retainedVerification = parseFeedbackVerificationResult(candidate, {
+                projectId: project.id,
+                cardId: card.id,
+                headSha: candidate.headSha,
+                contentIdentity: latestIdentity,
+                actionableFeedbackIds: feedbackVerificationInputs(actionableFeedback).map(
+                  ({ feedbackId }) => feedbackId,
+                ),
+              });
+          } catch {
+            // A missing or invalid memo cannot stand in for current verification.
+          }
+        }
+        const sameEvidence =
+          retainedVerification !== undefined &&
+          retained?.evidence === binding.evidence &&
+          (preparedHeadSha === observation.headSha ||
+            (await git.isAncestor(worktreePath, observation.headSha, preparedHeadSha)));
+        const latestVerification = sameEvidence
+          ? { ...retainedVerification!, headSha: preparedHeadSha }
+          : await runAdvisoryTaskSessionFeedbackVerification({
+              project,
+              card,
+              expectedBranch: record.expectedBranch!,
+              expectedHeadSha: preparedHeadSha,
+              feedbackParentSha: observation.headSha,
+              worktreePath,
+              ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
+              actionableFeedback,
+              qualityEvidence: latestQuality,
+              git,
+              openCode,
+              runOptions: reviewRunOptions(project, signal),
+            });
+        verification =
+          !sameEvidence && retainedVerification
+            ? reconcileFeedbackVerification(retainedVerification, latestVerification)
+            : latestVerification;
+        persistVerification(
+          verification,
+          latestQuality,
+          sameEvidence ? undefined : retainedVerification,
+          !sameEvidence && retainedVerification ? latestVerification : undefined,
+        );
         const afterVerification = taskStore.read(card.id);
         if (afterVerification === null)
           throw new Error("Task record disappeared while storing prepared publication evidence");
@@ -1650,7 +1733,7 @@ export async function runTaskSessionFeedbackCycle(
         Math.max(Date.now(), Date.parse(latestLedger.updatedAt) + 1),
       ).toISOString(),
       entries: latestLedger.entries.map((item) =>
-        attemptedKeys.has(`${item.kind}:${item.id}`)
+        attemptedKeys.has(`${item.kind}:${item.id}`) && requestStillMatches(item)
           ? {
               ...item,
               remediationCommitSha: publishedHead,

@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import type { FeedbackLedgerEntry } from "./feedback-ledger.js";
+import type { VerifiedPublicationDecisionInput } from "./verified-publication-decision.js";
 
 const dispositionSchema = z.discriminatedUnion("status", [
   z.strictObject({
@@ -30,6 +32,52 @@ const feedbackVerificationSchema = z.strictObject({
 
 export type FeedbackDisposition = z.infer<typeof dispositionSchema>;
 export type FeedbackVerificationResult = z.infer<typeof feedbackVerificationSchema>;
+
+export function feedbackVerificationBinding(input: {
+  entries: readonly FeedbackLedgerEntry[];
+  parentHead: string;
+  quality: VerifiedPublicationDecisionInput;
+  scope: readonly string[];
+}) {
+  const digest = (value: unknown) =>
+    createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const request = digest([
+    input.parentHead,
+    input.quality.currentContentIdentity,
+    input.scope,
+    feedbackVerificationInputs(input.entries)
+      .map((entry) => [
+        entry.feedbackId,
+        entry.sourceRevision ?? null,
+        entry.requestRevision ?? null,
+        entry.body,
+        entry.requestedAction ?? null,
+      ])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  ]);
+  return { request, evidence: digest([request, input.quality]) };
+}
+
+/** Two observations of identical requests/source do not get to silently outvote each other. */
+export function reconcileFeedbackVerification(
+  previous: FeedbackVerificationResult,
+  next: FeedbackVerificationResult,
+): FeedbackVerificationResult {
+  if (previous.contentIdentity !== next.contentIdentity) return next;
+  const prior = new Map(previous.dispositions.map((item) => [item.feedbackId, item]));
+  return {
+    ...next,
+    dispositions: next.dispositions.map((item) => {
+      const before = prior.get(item.feedbackId);
+      if (!before || before.status === item.status) return item;
+      return {
+        feedbackId: item.feedbackId,
+        status: "uncertain" as const,
+        reason: `Independent checks disagree on the same source (${before.status} vs ${item.status}); verify before claiming fulfillment.`,
+      };
+    }),
+  };
+}
 
 export function feedbackVerificationInputs(entries: readonly FeedbackLedgerEntry[]) {
   return entries.flatMap<FeedbackLedgerEntry & { feedbackId: string; requestedAction?: string }>(

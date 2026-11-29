@@ -1,5 +1,12 @@
 # Verification evidence
 
+## Task 15, 2026-11-29
+
+Candidate based on `7dd5625`: 44 focused feedback, store and reply tests passed; typecheck passed.
+The binding test preserves identical request/evidence across status changes, invalidates a
+substantive edit, and records contradictory independent dispositions as uncertain. Actual Phase 4
+gate and candidate feedback qualification follow.
+
 ## Task 14, 2026-11-29
 
 Candidate based on `7d84e32`: 49 focused feedback, classification, ledger and verification tests
