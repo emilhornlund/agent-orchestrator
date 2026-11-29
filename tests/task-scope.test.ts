@@ -15,6 +15,12 @@ import { ProjectRunAuthority } from "../src/task-session/project-run-authority.j
 import type { RunRecord } from "../src/task-session/run-record.js";
 import { RunStore } from "../src/task-session/run-store.js";
 import {
+  observeTaskComparisonBase,
+  readOriginalTaskBaseline,
+  retainOriginalTaskBaseline,
+} from "../src/task-session/task-baseline.js";
+import { createIsolatedGitFixture } from "./support/isolated-git-fixture.js";
+import {
   readTaskScope,
   retainOriginalTaskScope,
   retainedReviewScope,
@@ -92,6 +98,70 @@ function attempt(attemptId: string, create = true) {
 }
 
 describe("attempt-owned task scope", () => {
+  it("pins the original base while the target advances and after an additive merge and restart", async () => {
+    const authority = attempt("original");
+    const repo = path.join(root, "repository");
+    fs.mkdirSync(repo);
+    const fixture = createIsolatedGitFixture(root);
+    const run = (...args: string[]) => fixture.git(repo, ...args);
+    run("init", "-b", "main");
+    fs.writeFileSync(path.join(repo, "a"), "base");
+    run("add", ".");
+    run("commit", "-m", "Base");
+    const base = run("rev-parse", "HEAD");
+    run("update-ref", "refs/remotes/origin/main", base);
+    const git = {
+      resolveCommitSha: async (_cwd: string, ref: string) => run("rev-parse", ref),
+      getCommitTreeSha: async (_cwd: string, sha?: string) =>
+        run("rev-parse", `${sha ?? "HEAD"}^{tree}`),
+      getHeadSha: async () => run("rev-parse", "HEAD"),
+      getRefSha: async (_cwd: string, ref: string) => run("rev-parse", ref),
+      getMergeBases: async (_cwd: string, left: string, right: string) =>
+        run("merge-base", "--all", left, right).split("\n"),
+      isAncestor: async (_cwd: string, ancestor: string, descendant: string) =>
+        run("merge-base", ancestor, descendant) === ancestor,
+    };
+    const original = await retainOriginalTaskBaseline({
+      authority,
+      cardId: card.id,
+      repositoryPath: repo,
+      targetBranch: "main",
+      git,
+    });
+    run("branch", "task", base);
+    fs.writeFileSync(path.join(repo, "upstream"), "main delta");
+    run("add", ".");
+    run("commit", "-m", "Target advance");
+    const target = run("rev-parse", "HEAD");
+    run("update-ref", "refs/remotes/origin/main", target);
+    run("switch", "task");
+    expect(await observeTaskComparisonBase({ original, git, worktree: repo })).toMatchObject({
+      status: "available",
+      candidateHead: base,
+      currentTarget: target,
+      incorporatedTarget: base,
+    });
+    fs.writeFileSync(path.join(repo, "task"), "task delta");
+    run("add", ".");
+    run("commit", "-m", "Task");
+    run("merge", "--no-edit", "main");
+    const resumed = attempt("original", false);
+    expect(resumed.run(() => readOriginalTaskBaseline("project", card.id))).toEqual(original);
+    expect(await observeTaskComparisonBase({ original, git, worktree: repo })).toMatchObject({
+      status: "available",
+      original: { commit: base },
+      currentTarget: target,
+      incorporatedTarget: target,
+    });
+    expect(
+      await observeTaskComparisonBase({
+        original: { ...original, commit: "f".repeat(40) },
+        git,
+        worktree: repo,
+      }),
+    ).toMatchObject({ status: "unavailable" });
+    expect(attempt("different").run(() => readOriginalTaskBaseline("project", card.id))).toBeNull();
+  });
   it("keeps a narrow reviewed exception across restart without treating acceptance as proof", () => {
     const authority = attempt("feedback");
     retainOriginalTaskScope(authority, card);

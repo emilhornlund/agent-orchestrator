@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { taskResources, assertTaskResourceProvenance } from "../task-session/task-resources.js";
 import { ProjectRunAuthority } from "../task-session/project-run-authority.js";
+import { retainOriginalTaskBaseline } from "../task-session/task-baseline.js";
 import path from "node:path";
 
 import type { ProjectConfig } from "../config/config.js";
@@ -241,11 +242,22 @@ export async function prepareWorktree(
   if (branchExists) {
     await git.addWorktree(repositoryPath, worktreePath, branch);
   } else {
+    const authority = ProjectRunAuthority.current(project.id);
+    const baseline =
+      authority?.store.read()?.taskKind !== "implementation"
+        ? null
+        : await retainOriginalTaskBaseline({
+            authority,
+            cardId,
+            repositoryPath,
+            targetBranch: defaultBranch,
+            git,
+          });
     await git.addWorktreeWithNewBranch(
       repositoryPath,
       worktreePath,
       branch,
-      `origin/${defaultBranch}`,
+      baseline?.commit ?? `origin/${defaultBranch}`,
     );
   }
 

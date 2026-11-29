@@ -1426,8 +1426,19 @@ export class GitClient {
     return this.runGit(repositoryPath, ["write-tree"]);
   }
 
-  async getCommitTreeSha(repositoryPath: string): Promise<string> {
-    return this.runGit(repositoryPath, ["rev-parse", "HEAD^{tree}"]);
+  async getCommitTreeSha(repositoryPath: string, commit?: string): Promise<string> {
+    if (commit === undefined) return this.runGit(repositoryPath, ["rev-parse", "HEAD^{tree}"]);
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit))
+      throw new Error("Commit tree lookup requires an exact object ID");
+    return this.runGit(repositoryPath, ["rev-parse", "--verify", `${commit}^{tree}`]);
+  }
+
+  async getMergeBases(repositoryPath: string, left: string, right: string): Promise<string[]> {
+    if (![left, right].every((object) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(object)))
+      throw new Error("Merge-base lookup requires exact object IDs");
+    return (await this.runGit(repositoryPath, ["merge-base", "--all", left, right]))
+      .split(/\s+/u)
+      .filter(Boolean);
   }
 
   async getCommitParentShas(repositoryPath: string): Promise<string[]> {

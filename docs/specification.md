@@ -725,6 +725,10 @@ or container restarts.
 
 **Acceptance criteria**
 
+- A new implementation branch starts from its retained exact original commit and tree. Reopening the
+  attempt does not replace that baseline with a subsequent target or task HEAD. Missing or
+  mismatched original objects cannot serve as verified comparison evidence.
+
 - Task ownership, progress, worktrees, code changes, and AI session references survive restarts.
 - On startup, the orchestrator verifies existing state before continuing operations.
 - Recovery does not silently restart completed steps or duplicate commits, PRs, or Trello actions.

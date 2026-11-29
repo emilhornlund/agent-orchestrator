@@ -1,5 +1,15 @@
 # Verification evidence
 
+## Task 04, 2026-11-29
+
+Phase 1 gate, `22d5bc0`: `yarn validate` exit 0 (199 files, 3354 tests), `yarn build` exit 0.
+Validation: `/tmp/opencode/review-reliability-22d5bc0-phase-1-validate.log`.
+
+Task 04 on `22d5bc0`: `yarn typecheck` and focused ESLint exit 0. Three targeted real-Git tests
+passed (baseline including unincorporated target, merge and missing object; normal published
+lifecycle; maintenance lifecycle). Other selected cases were filtered, not counted as passed. Log:
+`/tmp/opencode/review-reliability-task04-focused.log`.
+
 ## Task 03, 2026-11-29
 
 Task 03 candidate based on `ffb98c1`: focused scope, feedback classification, nested prompt,

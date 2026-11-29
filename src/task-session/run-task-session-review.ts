@@ -35,6 +35,11 @@ import type { TrelloCard } from "../trello/trello-client.js";
 import { getSessionLogPath } from "../logging/session-log.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
 import { readTaskScope, taskScopeCriterion } from "./task-scope.js";
+import {
+  observeTaskComparisonBase,
+  readOriginalTaskBaseline,
+  type TaskComparisonGit,
+} from "./task-baseline.js";
 
 export class TaskSessionReviewError extends Error {
   constructor(
@@ -76,7 +81,8 @@ export interface RunTaskSessionReviewOptions {
     | "getIndexEntries"
     | "getUntrackedFiles"
     | "getDiff"
-  >;
+  > &
+    Partial<TaskComparisonGit>;
   openCode: OpenCodeClient;
   validation: TaskSessionValidationResult;
   coverage: TaskSessionValidationResult | null;
@@ -279,6 +285,18 @@ export async function runTaskSessionReview(
   }
 
   const diff = await collectCurrentDiff(git, worktreePath);
+  const original = readOriginalTaskBaseline(project.id, card.id);
+  const baseline =
+    original && git.getCommitTreeSha && git.getRefSha && git.getMergeBases && git.isAncestor
+      ? await observeTaskComparisonBase({
+          original,
+          git: git as TaskComparisonGit,
+          worktree: worktreePath,
+        })
+      : {
+          status: "unavailable" as const,
+          reason: "No verified task-start comparison is available",
+        };
   const prompt = buildTaskSessionReviewPrompt({
     projectId: project.id,
     card,
@@ -286,6 +304,7 @@ export async function runTaskSessionReview(
     ...(scope === null ? {} : { scope }),
     contentIdentity,
     diff,
+    baseline,
     validation,
     coverage,
     ...(previousFindings === undefined ? {} : { previousFindings }),

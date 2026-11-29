@@ -307,6 +307,9 @@ the final outcome.
   interrupted work from its last verified state whenever safe.
 - Preserve worktrees, code changes, AI sessions, task ownership, and workflow progress; never
   silently start over or duplicate commits, pull requests, Trello actions, or other side effects.
+- Preserve the verified original Git start and tree of a new implementation attempt. Review must
+  distinguish that baseline from the current comparison parent and any subsequently incorporated
+  target revision; unavailable original provenance must be disclosed.
 - If the previous state cannot be established safely, preserve evidence and notify the operator.
   Attempt bounded automatic reconciliation; when the active attempt is genuinely unrecoverable,
   record a failure outcome and reconcile its Trello transition before releasing project ownership.

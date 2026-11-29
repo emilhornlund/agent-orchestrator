@@ -8,6 +8,7 @@ import type { FeedbackLedgerEntry } from "../task-session/feedback-ledger.js";
 import type { TaskExecutionRecord } from "../task-session/task-execution-record.js";
 import type { TrelloCard } from "../trello/trello-client.js";
 import { verifiedFeedbackScopeLines } from "./task-scope-prompt.js";
+import type { observeTaskComparisonBase } from "../task-session/task-baseline.js";
 import {
   cardWithOriginalTaskScope,
   taskScopeCriterion,
@@ -29,6 +30,7 @@ export interface BuildTaskSessionReviewPromptInput {
   card: TrelloCard;
   approvedPlan?: TaskPlan;
   scope?: TaskScope;
+  baseline?: Awaited<ReturnType<typeof observeTaskComparisonBase>>;
   contentIdentity: string;
   diff: TaskSessionReviewDiff;
   validation: TaskSessionValidationResult;
@@ -141,6 +143,12 @@ export function buildTaskSessionReviewPrompt(input: BuildTaskSessionReviewPrompt
         ]),
     ...verifiedFeedbackScopeLines(input.projectId, card.id),
     `Reviewed source content identity: ${input.contentIdentity}`,
+    ...(input.baseline === undefined
+      ? []
+      : [
+          "Original task base, observed target tip, and target ancestry in the candidate (different identities):",
+          JSON.stringify(input.baseline),
+        ]),
     "Current source changes, including staged, unstaged, and untracked files:",
     JSON.stringify(input.diff, null, 2),
     "Orchestrator-owned quality evidence:",
