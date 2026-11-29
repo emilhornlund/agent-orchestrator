@@ -8,6 +8,13 @@ environment identities across restart. Tool results from another session, arbitr
 compound command never become exact execution evidence. Reuse is conservative: identical command,
 source and environment identities are required; no inferred package-manager input equivalence.
 
+Phase 2 gate at `b793bcd`: `yarn build` passed; `yarn validate` found five resumed-preparation cases
+whose Git fixture provided no exact commit/tree lookup. After furnishing the same Git identities
+needed by production, all nine affected preparation/scheduling tests passed. Full gate rerun
+required. Candidate image `fe2b8a221939` at `b793bcd` started and polled the isolated board; source
+and dependency hashes matched. The actual Trello card [o8K1Ys6P](https://trello.com/c/o8K1Ys6P) was
+claimed with successful setup, planning and plan review. Publication qualification is in progress.
+
 ## Task 06, 2026-11-29
 
 Candidate based on `8cee4e2`: 43 focused tests and `yarn typecheck` passed. The real Git fixture

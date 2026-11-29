@@ -42,4 +42,14 @@ this initiative.
 
 ## Resume checkpoint
 
-After task 07, qualify Phase 2, then start task 08. No active owned E2E card or PR.
+After task 07 (`b793bcd`), finish the Phase 2 gate. An isolated Podman candidate is staged in the
+detached worktree `/tmp/opencode/review-reliability-candidate` using a protected one-project Compose
+override for `agent-orchestrator`. Planned mutation: build/start this distinct candidate after
+rechecking ownership and empty queues. Candidate `5ee0a9a37dec` is now polling only
+`agent-orchestrator`; original Klurigo container still owns its project. Image `fe2b8a221939`
+matched the detached candidate source and build-input hashes. Next external intent: stage the unique
+`phase2-b793bcd` qualification card in Backlog, then move only that card to Ready after readback.
+Verified Backlog card `6b0c3308889a438cb0d93983` ([o8K1Ys6P](https://trello.com/c/o8K1Ys6P)). The
+single Ready move was accepted and the worker claimed the card to Working; observe normal lifecycle
+without redispatching. No PR is bound yet. Phase 2 full gate rerun follows the preparation fixture
+update, then start task 08.

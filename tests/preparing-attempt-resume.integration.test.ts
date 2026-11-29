@@ -311,6 +311,8 @@ describe("resuming canonical preparing attempts", () => {
       const git = {
         fetch: async () => undefined,
         branchExists: async () => false,
+        resolveCommitSha: async () => "a".repeat(40),
+        getCommitTreeSha: async () => "b".repeat(40),
         addWorktreeWithNewBranch: async (_repo: string, worktree: string) => {
           effectStates.push(authority.store.read()!.lifecycle);
           fs.mkdirSync(worktree, { recursive: true });
@@ -849,6 +851,8 @@ describe("resuming canonical preparing attempts", () => {
         assertOriginMatches: async () => undefined,
         fetch: async () => undefined,
         branchExists: async () => false,
+        resolveCommitSha: async () => "a".repeat(40),
+        getCommitTreeSha: async () => "b".repeat(40),
         addWorktreeWithNewBranch: async (_repo: string, worktree: string) => {
           effects.push(
             `worktree:${resumedAuthority?.store.read()?.lifecycle}:${registryForFreshAttempt().read()?.attemptId}`,
