@@ -7,6 +7,12 @@ The binding test preserves identical request/evidence across status changes, inv
 substantive edit, and records contradictory independent dispositions as uncertain. Actual Phase 4
 gate and candidate feedback qualification follow.
 
+Phase 4 gate at `5f9ebda`: build passed; the full suite revealed three dispatch fixtures missing the
+new ancestry read. All dispatch cases passed after adding their known parent/candidate
+relationships. Candidate `de68d12a9e52` restarted over the same idle #280 attempt, then observed
+review `6103412417` with inline `4731883887` and PR comment `7257716586`. It dispatched one real
+correction with three provider items and produced changed source. Verification is pending.
+
 ## Task 14, 2026-11-29
 
 Candidate based on `7d84e32`: 49 focused feedback, classification, ledger and verification tests

@@ -44,6 +44,15 @@ this initiative.
 
 ## Resume checkpoint
 
+Phase 4 candidate intent (`5f9ebda`): recheck that #280 is the only owned idle test PR, then update
+the detached candidate and run `yarn local up` with the same isolated volumes. The existing
+published head is `e00267bf187f`; its `Validate` check passed. After candidate source readback,
+submit test feedback marked `RRQ-phase4-r1` only on #280 (composite body, inline comment and a
+separate conversation request). Candidate `de68d12a9e52` matched the feedback source hashes and read
+back #280's passing CI. At 14:58:12Z GitHub accepted review `6103412417`, inline `4731883887` and
+conversation comment `7257716586`, all for the owned test. Do not replay these requests. Observe
+classification, repair, publication and replies before any candidate replacement.
+
 After task 07 (`b793bcd`), finish the Phase 2 gate. An isolated Podman candidate is staged in the
 detached worktree `/tmp/opencode/review-reliability-candidate` using a protected one-project Compose
 override for `agent-orchestrator`. Planned mutation: build/start this distinct candidate after
