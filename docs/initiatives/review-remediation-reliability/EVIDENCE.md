@@ -8,6 +8,12 @@ The real RunStore fixture replays a narrow separator exception with an additive 
 partial acceptance, verifies identical nested repair input after reopening, and excludes an edited
 body with stale provenance. All applicable prompt builders use the shared ledger view.
 
+Phase 1 gate at `0dddddb`: build passed; `yarn validate` exposed 36 lifecycle fixtures returning the
+obsolete `REQ-1` review protocol for a claim that now supplies authoritative scope. Adapted the
+simulated reviewer to echo the requested scope revision and criterion, leaving its verdicts and
+workflow assertions intact. Three focused normal-PR, changed prepared review, and target-sync
+lifecycle cases passed after that correction. Full gate rerun required at the new revision.
+
 ## Task 02, 2026-11-29
 
 On the task 02 candidate based on `3b0a9aa`, 7 focused scope, planning, plan-review,
