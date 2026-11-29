@@ -13,6 +13,11 @@ import {
   runTaskSessionFeedbackCycle,
 } from "../src/orchestrator/run-task-session-feedback-cycle.js";
 import { FeedbackLedgerStore } from "../src/task-session/feedback-ledger-store.js";
+import {
+  applyFeedbackDispositions,
+  feedbackVerificationBinding,
+  feedbackVerificationInputs,
+} from "../src/task-session/feedback-verification.js";
 import { TaskExecutionStore } from "../src/task-session/task-execution-store.js";
 import { TaskMutationQueue } from "../src/task-session/task-mutation-queue.js";
 import { TaskPlanStore } from "../src/task-session/task-plan-store.js";
@@ -338,6 +343,125 @@ describe("Human Review attachment preparation", () => {
     expect(classify).toHaveBeenCalledTimes(2);
     expect(ledgerStore.read(card.id)?.entries[0]?.status).toBe("escalated");
   });
+
+  it.each([true, false])(
+    "uses fresh proof for unchanged excerpts only when the edited review changes their meaning (%s)",
+    async (substantiveChange) => {
+      const f = fixture();
+      const { card, ledgerStore, openCode } = f.common;
+      const asks = ["Show the timeout.", "Describe when it is applied."];
+      const originalBody = `For the CLI:\n\n- ${asks[0]}\n- ${asks[1]}`;
+      const changedBody = substantiveChange
+        ? originalBody.replace("For the CLI", "For the API responses only")
+        : originalBody.replace("For the CLI:", "**For the CLI:**");
+      let editing = false;
+      vi.spyOn(openCode, "run").mockImplementation(async ({ prompt }) => {
+        const { version, assessments } = JSON.parse(actionableFeedbackResponse(prompt)) as {
+          version: 1;
+          assessments: Array<{ feedbackId: string; sourceRevision: string; actionability: string }>;
+        };
+        return {
+          exitCode: 0,
+          output: JSON.stringify({
+            version,
+            assessments: assessments.map((assessment) => ({
+              ...assessment,
+              substantiveChange: !editing || substantiveChange,
+              actionableQuotes: asks,
+            })),
+          }),
+          errorOutput: "",
+        };
+      });
+      const refresh = (body: string) =>
+        refreshCurrentTaskFeedback({
+          ...f.common,
+          cardId: card.id,
+          observation: {
+            ...f.observation,
+            baseRelation: "current",
+            ciEvaluation: {
+              status: "passed",
+              expectedHeadSha: f.observation.headSha,
+              expectedCheckNames: [],
+            },
+            requestedChanges: {
+              url: f.observation.pullRequestUrl,
+              headSha: f.observation.headSha,
+              feedback: {
+                reviews: [
+                  {
+                    id: 12,
+                    author: "human",
+                    body,
+                    submittedAt: "2026-10-24T09:00:00Z",
+                    inlineComments: [],
+                  },
+                ],
+              },
+            },
+          },
+        });
+      await refresh(originalBody);
+      const initial = ledgerStore.read(card.id)!;
+      const ids = feedbackVerificationInputs(initial.entries).map(({ feedbackId }) => feedbackId);
+      const verified = applyFeedbackDispositions(
+        initial.entries[0]!,
+        new Map(
+          ids.map((id) => [
+            id,
+            {
+              feedbackId: id,
+              status: "verified-fixed" as const,
+              evidence: ["docs/cli.md:14"],
+            },
+          ]),
+        ),
+      );
+      ledgerStore.compareAndSwap(card.id, initial.revision, {
+        ...initial,
+        revision: initial.revision + 1,
+        entries: [verified],
+      });
+      const binding = (entry: typeof verified) =>
+        feedbackVerificationBinding({
+          entries: [entry],
+          parentHead: f.observation.headSha,
+          quality: {
+            currentContentIdentity: `sha256:${"b".repeat(64)}`,
+            validation: null,
+            coverage: null,
+            review: null,
+          },
+          scope: [],
+        });
+
+      editing = true;
+      await refresh(changedBody);
+      const changed = ledgerStore.read(card.id)!;
+      const current = changed.entries[0]!;
+      expect(feedbackVerificationInputs([current]).map(({ feedbackId }) => feedbackId)).toEqual(
+        ids,
+      );
+      expect(binding(current).request).not.toBe(binding(verified).request);
+      expect(current.requestRevision).toBe(substantiveChange ? 2 : 1);
+      expect(current.status).toBe(substantiveChange ? "pending" : "verified");
+      expect(current.requests).toEqual(
+        substantiveChange
+          ? verified.requests?.map(({ id, quote }) => ({
+              id,
+              quote,
+              status: "pending",
+              evidence: [],
+            }))
+          : verified.requests,
+      );
+      if (substantiveChange) {
+        expect(current.verificationEvidence).toEqual([]);
+        expect(changed.history?.at(-1)).toEqual(verified);
+      }
+    },
+  );
 
   it("persists semantic discussion classification instead of parking a general PR comment for attention", async () => {
     const f = fixture();

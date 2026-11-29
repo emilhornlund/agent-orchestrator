@@ -618,8 +618,9 @@ correction cycles remain bounded.
   round.
 - A round can finish despite negative AI findings, without requiring reviewer satisfaction.
 - Unchanged scope, request revisions, parent, exact candidate and quality evidence can carry
-  verification across the commit boundary. Edited requests cannot inherit old verification.
-  Conflicting independent observations are retained as uncertainty.
+  verification across the commit boundary. Edited requests cannot inherit old verification. A
+  substantive composite edit requires fresh proof even for unchanged literal excerpts. Conflicting
+  independent observations are retained as uncertainty.
 - A GitHub approval does not merge or complete the task; the project remains occupied until the PR
   is merged or closed.
 

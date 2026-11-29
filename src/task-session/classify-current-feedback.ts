@@ -400,7 +400,9 @@ export async function classifyCurrentFeedback(
           .update(quote.replace(/\s+/gu, " ").trim())
           .digest("hex")
           .slice(0, 16);
-        const retained = old?.requests?.find((request) => request.id === id);
+        // An excerpt is a stable label, not proof that the parent instructions
+        // give it the same meaning after a substantive edit.
+        const retained = changed ? undefined : old?.requests?.find((request) => request.id === id);
         return retained
           ? { ...retained, quote }
           : { id, quote, status: "pending" as const, evidence: [] };
