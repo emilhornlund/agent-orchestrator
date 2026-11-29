@@ -1,5 +1,56 @@
 # Verification evidence
 
+## PR #281 review 6104384007 corrections
+
+All four comments were read against reviewed revision `15d7837a72cc`. The regression cases
+reproduced each behavior before its corresponding fix. Reassessing the comments on the combined
+product revision `c9fbe52af493` confirmed the following:
+
+- [`4732784257`](https://github.com/emilhornlund/agent-orchestrator/pull/281#discussion_r4732784257),
+  `35aff11` (`REQ-HR-002` AC-05, `REQ-REC-001`). In `tests/task-scope.test.ts`, both resolved and
+  outdated readbacks lost the verified inline exception before the fix. After classification,
+  reconciliation and reopening the attempt store, a later repair now sees the original scope
+  revision. The thread does not become pending. Linked, same-author withdrawal and replacement
+  supersede scope; text edits and a return to old text alone cannot resurrect old proof. No
+  authorization is inferred for older attempts that retained no verifiable source. The adjacent
+  six-file feedback group passed 53 tests.
+- [`4732784263`](https://github.com/emilhornlund/agent-orchestrator/pull/281#discussion_r4732784263),
+  `2a424c9` (`REQ-HR-001` AC-05–06, `REQ-HR-003` AC-04).
+  `tests/run-task-session-feedback-cycle-attachments.test.ts` reproduced the single prior review
+  becoming `closed` after an unrelated same-author request. The fixed ledger retains both requests
+  and restores the earlier unresolved revision from history if an older worker already retired it.
+  Reviewing the actual reservation confirmed only the new request is scheduled. Existing
+  linked-withdrawal and GitHub observation checks passed in the five-file, 42-test group.
+- [`4732784267`](https://github.com/emilhornlund/agent-orchestrator/pull/281#discussion_r4732784267),
+  `10c22f8` (`REQ-HR-005` AC-04, `REQ-HR-004` AC-02). The same test file reproduced a CLI-only proof
+  being copied to two identical excerpts whose qualifier had changed to API-only. The new revision
+  preserves IDs, clears dispositions and evidence, and invalidates the exact verification binding.
+  The previous proof remains in history; the formatting-only control does not restart the request.
+  The five-file classification, verification, and reply group passed 50 tests.
+- [`4732784270`](https://github.com/emilhornlund/agent-orchestrator/pull/281#discussion_r4732784270),
+  `c9fbe52` (`REQ-VAL-003` AC-01–03, AC-07; `REQ-REC-001` AC-04). In
+  `tests/run-task-session-review-repairs.test.ts`, both the environment change and failed-to-passing
+  check were wrongly suppressed before the fix. The reservation now pins the checked context from
+  before the writer so a later gate cannot rewrite the prerequisite baseline. A later authorized
+  review with identical source can dispatch one bounded repair on fresh applicable proof. Reworded
+  evidence, a still-blocked verdict, and an unobserved result remain suppressed. Reopening a
+  finished cycle consumes no further repair; old records are readable without optional observation
+  fields. The four-file review, validation and recovery group passed 84 tests.
+
+Runtime: `LOCAL_ENGINE=podman yarn local up` exited 0 in the existing isolated candidate checkout.
+Container `07c743aaeea0`, image `f763257ae649a632d3d5c88ebe65077628937c05ffe7d1ea17e80a64218e81bb`,
+ran `c9fbe52` with matching source, manifest, lockfile and build configuration hashes. Startup
+verified one project's resources and polling. A network-disabled fixture container of that same
+image ran the four regressions and adjacent paths through the compiled `CommandRunner`: 162 tests
+across 12 files, then 16 selected real-Git feedback/CI handoff lifecycle cases (28 filtered).
+Execution `da5eb11b-b89b-4c8a-8bb5-594f73f4d41c` exited 0, process tree stopped, and no PID-limit
+events were observed. Log: `/tmp/opencode/review-reliability-6104384007-runtime-tests.log`. These
+were controlled provider fixtures; no additional cards or PRs were created. The idle isolated worker
+was stopped with volumes retained after verification.
+
+The PR's verification summary records the final host `yarn validate`, `yarn build`, and current
+GitHub check on the documented head.
+
 ## Expanded qualification: #280 validation investigation, 2026-11-29
 
 - #280 changed only its disposable Markdown file relative to `1755cbea`. GitHub's Actions job for

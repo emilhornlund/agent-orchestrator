@@ -5,8 +5,8 @@ Status: All six phases implemented and expanded Task 18 qualification completed 
 
 Branch: `fix/review-remediation-reliability`, prepared documentation baseline `045c9a2`.
 
-Next action: verify current checks and obtain normal human review on existing PR #281. Runtime fix
-`ac8ee5a` and the qualification-only fixture `37f50e6` are part of the follow-up.
+Next action: verify current checks and request reviewer reassessment on existing PR #281. The four
+findings in review `6104384007` have scoped fixes and controlled runtime evidence below.
 
 ## Task status
 
@@ -65,3 +65,16 @@ promoted on verified exact-head CI, and separate fixture
 PR. Both closed unmerged, reconciled to Backlog, released their slots, and were archived. Detached
 candidate `9e3649f2f185` (image `c7f98abcc77e`, source `ac8ee5a`) was stopped with volumes retained.
 No further disposable mutation is outstanding.
+
+## PR #281 review follow-up
+
+| Inline comment | Correction                                           | Commit    |
+| -------------- | ---------------------------------------------------- | --------- |
+| `4732784257`   | Preserve verified inline scope across thread closure | `35aff11` |
+| `4732784263`   | Keep unresolved single requests after a later vote   | `2a424c9` |
+| `4732784267`   | Clear composite proof after substantive edits        | `10c22f8` |
+| `4732784270`   | Reconsider blocked work on fresh prerequisite proof  | `c9fbe52` |
+
+[Evidence](EVIDENCE.md#pr-281-review-6104384007-corrections) records the reproduced failures,
+regressions, independent reassessment, and the rebuilt Podman candidate's 178 focused runtime cases.
+Human review still owns thread resolution and merge.

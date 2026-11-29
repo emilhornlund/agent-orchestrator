@@ -78,6 +78,12 @@ product or normative inputs.
 
 ## Merge readiness
 
+[Review 6104384007](https://github.com/emilhornlund/agent-orchestrator/pull/281#pullrequestreview-6104384007)
+found four material gaps after the original qualification. The fixes and individual reassessment are
+in [EVIDENCE.md](EVIDENCE.md#pr-281-review-6104384007-corrections). The live sample above remains
+evidence for its recorded candidate; the reviewed changes were rebuilt and exercised by targeted
+Podman runtime fixtures.
+
 [PR #281](https://github.com/emilhornlund/agent-orchestrator/pull/281) is ready for normal human
 review. The reproduced runtime defect is fixed, full local validation and build passed, and the
 critical initial-publication, readiness, feedback, and restart paths were observed live. This
