@@ -380,6 +380,10 @@ feedback, but neither the plan nor its review may act as an approval gate.
 - The implementation agent may adopt, adapt, or disregard the plan and feedback.
 - Rejection, negative feedback, or exhaustion of bounded advisory attempts does not prevent
   implementation from proceeding toward PR delivery.
+- A new implementation attempt retains the original card text and a criterion referring to that text
+  before the claim is sent. Restart resolves it under the same project, card, attempt, and scope
+  revision. Legacy attempts without this evidence remain readable and do not acquire a fabricated
+  original scope.
 
 ### REQ-IMP-004 — Primary OpenCode session continuity
 
@@ -428,6 +432,9 @@ observed outcomes.
   AI agent's claim.
 - An unconfigured command is recorded as skipped, not passed.
 - Results accurately distinguish passed, failed, skipped, and uncertain executions.
+- Review evidence identifies the configured command, source and available process/environment
+  identity. Primary-session tool reports are separate supporting observations with their actual
+  provenance; agent prose or an aggregate exit cannot stand in for an exact constituent run.
 
 ### REQ-VAL-002 — Independent review remains advisory
 
@@ -441,6 +448,20 @@ implementation proceeds to publication.
 - Negative, malformed, missing, or unavailable reviewer output is recorded but never treated as an
   implementation failure or publication veto.
 - A reviewer is not required to approve the final implementation.
+- With a retained authoritative scope, the independent review assesses the original mandatory task
+  requirements against current evidence. Advice in the plan does not add mandatory assessment IDs or
+  prescribe a particular valid design. Material repository violations and regressions remain
+  eligible findings. Retained legacy results keep their original assessment contract.
+- Independent reviewers receive cumulative source comparisons against the original task base and,
+  where ancestry establishes it, against the incorporated target. This includes committed and
+  current worktree changes. Missing or bounded evidence is disclosed rather than treated as a
+  complete comparison or evidence of failure.
+- A correction review separately identifies the previous reviewed source or verified feedback
+  parent. An unavailable dirty snapshot is not replaced with HEAD. A commit preserving source bytes
+  does not create a source correction, and upstream changes are not inherently remediation changes.
+- An evidence gap is distinguishable from an unmet criterion or observed defect. A required gap
+  cannot yield a pass; optional advice cannot cause a failure. Typed material blockers identify
+  concrete source/contract evidence and impact, including any prerequisite preventing correction.
 
 ### REQ-VAL-003 — Separate bounded improvement attempts
 
@@ -454,6 +475,19 @@ counts.
   or stop request does not override a negative independent result or a failed local check.
 - If remediation produces no implementation changes, its cycle stops without repeatedly reviewing
   unchanged code.
+- Repair reports preserve per-item coverage, reasons, remaining work, and prerequisites. Partial,
+  blocked, and disputed states must not be promoted to resolution by a writer's assertion.
+- Anchored material finding identities survive wording and line changes across correction cycles
+  within an attempt. Reopening a resolved finding requires fresh current-source evidence.
+- An unchanged source repair can trigger at most one reserved independent dispute assessment for
+  that episode, bound to the same source and scope. An interrupted or inconclusive assessment
+  retains the negative evidence; unsupported writer assertions never clear it.
+- Source repair receives only actionable work. Required evidence gaps or unchanged blocked
+  prerequisites can end the cycle with an explicit stop reason and no additional writer dispatch. A
+  subsequent authorized review may reconsider a now-actionable finding on unchanged source when a
+  fresh configured gate observes a changed environment or a failed prerequisite check now passes.
+  Reworded evidence alone does not qualify, and reconsideration consumes the existing attempt
+  budget.
 - Exhaustion leads toward publishing the available implementation, not to `Failed` solely because
   quality findings remain.
 - Logs distinguish a negative verdict from review execution or parsing failures, summarize
@@ -491,6 +525,11 @@ unresolved problems remain.
   draft status, but recorded material unresolved concerns must not be represented as resolved.
 - Failed, skipped, and uncertain checks are not represented as successful.
 - Exhausted remediation attempts cannot postpone draft PR publication.
+- Additive maintenance follows the same optional-check rule: unconfigured validation and coverage do
+  not fail a prepared candidate. Current required CI and unresolved issues still govern promotion.
+- Initial publication, corrections and CI updates use explicit reason codes for unverified
+  configured checks, stale review, material defects, required evidence gaps, outstanding requests,
+  and exact-head CI. Preserve the original publication decision when retrying its mutation journal.
 - A draft PR may be marked ready for review after outstanding issues are addressed and its status is
   accurately reported, without requiring an AI reviewer's approval.
 
@@ -510,8 +549,14 @@ context.
 - Review summaries, inline review comments, and general PR comments are considered.
 - File and line context is retained when available; feedback without inline context remains
   eligible.
+- Retain inline parent review and reply identities, original/current commits and supplied
+  timestamps. Label a parent-review timestamp fallback explicitly when no comment date is known.
+- Reliably separable requests in a composite item keep stable source quotes and individual outcomes.
+  Aggregate replies preserve partial fulfillment; withdrawn or deleted items are not replayed.
 - Edited comments are read in their latest form, and deleted or superseded comments are not treated
-  as active requests.
+  as active requests. A superseding vote alone does not discard a previously observed outstanding
+  request, whether single or composite, or reset its handling state. Explicit, verified withdrawal
+  or replacement remains effective.
 - Previously handled feedback remains traceable without automatically restarting completed work.
 - Standalone human PR comments and actionable inline discussions can trigger remediation, but
   orchestrator-authored replies/status updates and non-request discussion cannot. Incidental comment
@@ -528,6 +573,13 @@ Requested changes must be processed on the existing task branch and published to
 - Bounded advisory validation and independent AI verification can inform corrections but cannot veto
   publication.
 - After the cycle, the card returns to `Human Review` with remaining issues reported accurately.
+- Scope effects are tied to an exact quotation and verified human feedback revision. Independent
+  review, nested review/validation/CI repair, and human verification share this context across
+  restart. Explicit partial acceptance and withdrawal do not fabricate fulfillment evidence or
+  expand the operation's execution permissions. Resolved or outdated inline feedback no longer
+  triggers work, but preserves verified scope when the original source and provenance still match.
+  Explicit same-author withdrawal or replacement may supersede linked inline scope without resolving
+  the thread or discarding actionable inline work.
 
 ### REQ-HR-003 — Preserve feedback arriving during execution
 
@@ -569,6 +621,10 @@ correction cycles remain bounded.
 - Internal validation, AI review, and correction attempts obey their configured maximums for each
   round.
 - A round can finish despite negative AI findings, without requiring reviewer satisfaction.
+- Unchanged scope, request revisions, parent, exact candidate and quality evidence can carry
+  verification across the commit boundary. Edited requests cannot inherit old verification. A
+  substantive composite edit requires fresh proof even for unchanged literal excerpts. Conflicting
+  independent observations are retained as uncertainty.
 - A GitHub approval does not merge or complete the task; the project remains occupied until the PR
   is merged or closed.
 
@@ -713,10 +769,18 @@ or container restarts.
 
 **Acceptance criteria**
 
+- A new implementation branch starts from its retained exact original commit and tree. Reopening the
+  attempt does not replace that baseline with a subsequent target or task HEAD. Missing or
+  mismatched original objects cannot serve as verified comparison evidence.
+
 - Task ownership, progress, worktrees, code changes, and AI session references survive restarts.
 - On startup, the orchestrator verifies existing state before continuing operations.
 - Recovery does not silently restart completed steps or duplicate commits, PRs, or Trello actions.
 - A project with an unresolved recovery issue does not prevent other healthy projects from running.
+
+- After a feedback push, retry a stale view of the immediately preceding PR head only within a fixed
+  bound. Recovery after an accepted push requires the verified push receipt and exact prepared
+  commit on both GitHub and the remote branch, under the original feedback owner.
 
 ### REQ-REC-002 — Recover primary AI session and context
 

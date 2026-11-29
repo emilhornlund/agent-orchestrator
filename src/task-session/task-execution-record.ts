@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { implementationReviewResultSchema } from "./implementation-review-result.js";
+import {
+  implementationReviewResultSchema,
+  materialFindingBasisSchema,
+  primaryDispositionShape,
+} from "./implementation-review-result.js";
 import { OPERATION_RECOVERY_MAX_EXECUTIONS } from "./operation-recovery-policy.js";
 
 const taskExecutionPhases = [
@@ -368,6 +372,11 @@ const recoveryWaitSchema = z.strictObject({
 });
 
 const validationEvidenceSchema = z.strictObject({
+  executionId: nonBlankIdentifier.optional(),
+  environmentIdentity: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
   command: z.string().max(2_000),
   startedAt: z.string().datetime(),
   completedAt: z.string().datetime(),
@@ -403,6 +412,11 @@ const validationRepairSchema = z
               aborted: z.boolean(),
               diagnostic: z.string().max(8_000),
               contentIdentity: taskSessionContentIdentity,
+              executionId: nonBlankIdentifier.optional(),
+              environmentIdentity: z
+                .string()
+                .regex(/^[a-f0-9]{64}$/u)
+                .optional(),
             })
             .superRefine((result, ctx) => {
               if (result.command.length === 0 && result.status !== "skipped")
@@ -478,12 +492,21 @@ const validationRepairSchema = z
     }
   });
 
+const reviewPrerequisiteObservationSchema = z.strictObject({
+  check: z.enum(["validation", "coverage"]),
+  environmentIdentity: z.string().regex(/^[a-f0-9]{64}$/u),
+  executionId: nonBlankIdentifier,
+  passed: z.boolean(),
+});
+
 const reviewRepairSchema = z.strictObject({
   cycleId: nonBlankIdentifier,
   status: z.enum(["active", "passed", "exhausted", "stopped"]),
   stopReason: z
     .enum([
       "attempt-limit",
+      "verification-required",
+      "blocked-prerequisite",
       "no-change",
       "finished-early",
       "validation-exhausted",
@@ -495,6 +518,7 @@ const reviewRepairSchema = z.strictObject({
     .strictObject({
       operationId: nonBlankIdentifier,
       pass: z.number().int().positive().safe(),
+      prerequisiteObservation: reviewPrerequisiteObservationSchema.optional(),
       promptArtifact: z
         .strictObject({
           reference: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
@@ -510,11 +534,18 @@ const reviewRepairSchema = z.strictObject({
     .optional(),
   maxAttempts: z.number().int().nonnegative().safe().optional(),
   finalReview: implementationReviewResultSchema.optional(),
+  disputeAssessment: z
+    .strictObject({
+      reviewedContentIdentity: taskSessionContentIdentity,
+      status: z.enum(["reserved", "completed", "inconclusive"]),
+    })
+    .optional(),
   findings: z
     .array(
       z.strictObject({
         id: nonBlankIdentifier,
         kind: z.enum(["defect", "incomplete", "contract-violation"]),
+        basis: materialFindingBasisSchema.optional(),
         summary: z.string().min(1),
         detail: z.string().min(1),
         recommendation: z.string().min(1).optional(),
@@ -532,8 +563,13 @@ const reviewRepairSchema = z.strictObject({
         primaryDisposition: z
           .strictObject({
             reviewedContentIdentity: taskSessionContentIdentity,
-            status: z.enum(["addressed", "dismissed"]),
-            rationale: z.string().min(1).max(4_000),
+            scopeRevision: z.number().int().positive().safe().optional(),
+            prerequisiteIdentity: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/u)
+              .optional(),
+            prerequisiteObservation: reviewPrerequisiteObservationSchema.optional(),
+            ...primaryDispositionShape,
           })
           .optional(),
       }),
@@ -564,8 +600,8 @@ const reviewRepairSchema = z.strictObject({
       z.strictObject({
         requirementId: nonBlankIdentifier,
         reviewedContentIdentity: taskSessionContentIdentity,
-        status: z.enum(["addressed", "dismissed"]),
-        rationale: z.string().min(1).max(4_000),
+        scopeRevision: z.number().int().positive().safe().optional(),
+        ...primaryDispositionShape,
       }),
     )
     .superRefine((dispositions, ctx) => {
@@ -757,6 +793,12 @@ const taskExecutionRecordSchema = z
       .optional(),
     validationRepair: validationRepairSchema.optional(),
     reviewRepair: reviewRepairSchema.optional(),
+    reviewFindingHistory: z
+      .strictObject({
+        scopeRevision: z.number().int().positive().safe().optional(),
+        findings: reviewRepairSchema.shape.findings.unwrap(),
+      })
+      .optional(),
     reviewRemediationFailure: z
       .strictObject({
         cycleId: nonBlankIdentifier,
@@ -784,6 +826,14 @@ const taskExecutionRecordSchema = z
       .optional(),
     ciRepair: ciRepairSchema.optional(),
     feedbackRemediation: feedbackRemediationSchema.optional(),
+    feedbackVerificationCheckpoint: z
+      .strictObject({
+        operationId: nonBlankIdentifier,
+        request: z.string().regex(/^[a-f0-9]{64}$/u),
+        evidence: z.string().regex(/^[a-f0-9]{64}$/u),
+        artifact: primaryOperationSchema.shape.resultArtifact.unwrap(),
+      })
+      .optional(),
     expectedTrelloListId: nonBlankIdentifier.optional(),
     feedbackCardMove: z
       .strictObject({

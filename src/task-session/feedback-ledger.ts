@@ -1,6 +1,16 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 
 const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu);
+export const feedbackScopeEffectSchema = z.strictObject({
+  kind: z.enum(["clarification", "additive-request", "withdrawal", "acceptance"]),
+  quote: z
+    .string()
+    .min(1)
+    .max(4_000)
+    .refine((quote) => quote.trim().length > 0),
+});
+
 const feedbackEntrySchema = z.strictObject({
   kind: z.enum(["review", "inline-comment", "conversation-comment"]),
   id: z
@@ -9,9 +19,15 @@ const feedbackEntrySchema = z.strictObject({
     .refine((value) => value.trim() === value),
   author: z.string().nullable(),
   createdAt: z.string().datetime(),
+  createdAtSource: z.enum(["provider", "parent-review-submission"]).optional(),
   updatedAt: z.string().datetime().nullable(),
   body: z.string(),
   commitSha: sha.optional(),
+  originalCommitSha: sha.optional(),
+  parentReviewId: z.string().regex(/^\d+$/u).optional(),
+  parentCommentId: z.string().regex(/^\d+$/u).optional(),
+  authorAssociation: z.string().min(1).optional(),
+  reviewState: z.string().min(1).optional(),
   headSha: sha.optional(),
   path: z.string().min(1).optional(),
   line: z.number().int().positive().optional(),
@@ -27,10 +43,24 @@ const feedbackEntrySchema = z.strictObject({
     .regex(/^[0-9a-f]{64}$/u)
     .optional(),
   requestRevision: z.number().int().nonnegative().safe().optional(),
+  scopeEffect: feedbackScopeEffectSchema.optional(),
+  requests: z
+    .array(
+      z.strictObject({
+        id: z.string().regex(/^[a-f0-9]{16}$/u),
+        quote: z.string().min(1).max(4_000),
+        status: z.enum(["pending", "verified-fixed", "unresolved", "uncertain"]),
+        evidence: z.array(z.string().min(1)),
+        reason: z.string().min(1).optional(),
+      }),
+    )
+    .min(2)
+    .max(20)
+    .optional(),
   supersedes: z
     .array(
       z.strictObject({
-        feedbackId: z.string().regex(/^review:\d+$/u),
+        feedbackId: z.string().regex(/^(?:review|inline-comment):\d+$/u),
         sourceRevision: z.string().regex(/^[0-9a-f]{64}$/u),
       }),
     )
@@ -69,6 +99,35 @@ const feedbackLedgerSchema = z
     const keys = new Set<string>();
     for (const [index, entry] of ledger.entries.entries()) {
       const key = `${entry.kind}:${entry.id}`;
+      if (
+        entry.requests &&
+        (new Set(entry.requests.map(({ id }) => id)).size !== entry.requests.length ||
+          entry.requests.some(
+            (request) =>
+              !entry.body.includes(request.quote) ||
+              (request.status === "verified-fixed" && request.evidence.length === 0),
+          ))
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["entries", index, "requests"],
+          message:
+            "Every sub-request needs a unique identity, exact source quote and evidence for a verified fix",
+        });
+      if (
+        entry.scopeEffect &&
+        (!entry.body.includes(entry.scopeEffect.quote) ||
+          !entry.author ||
+          entry.sourceRevision === undefined ||
+          entry.requestRevision === undefined ||
+          entry.headSha === undefined)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entries", index, "scopeEffect"],
+          message: "Scope effect requires an exact quotation from revision-bound human feedback",
+        });
+      }
       if (keys.has(key)) {
         ctx.addIssue({
           code: "custom",
@@ -111,6 +170,75 @@ const feedbackLedgerSchema = z
 export type FeedbackLedgerEntry = z.infer<typeof feedbackEntrySchema>;
 export type FeedbackLedger = z.infer<typeof feedbackLedgerSchema>;
 
+export function feedbackSourceRevision(entry: FeedbackLedgerEntry): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        kind: entry.kind,
+        id: entry.id,
+        author: entry.author,
+        body: entry.body,
+        path: entry.path ?? null,
+        line: entry.line ?? null,
+        originalLine: entry.originalLine ?? null,
+        diffHunk: entry.diffHunk ?? null,
+        threadId: entry.threadId ?? null,
+        isResolved: entry.isResolved ?? false,
+        isOutdated: entry.isOutdated ?? false,
+      }),
+    )
+    .digest("hex");
+}
+
+function hasVerifiedScopeEffect(entry: FeedbackLedgerEntry): entry is FeedbackLedgerEntry & {
+  scopeEffect: NonNullable<FeedbackLedgerEntry["scopeEffect"]>;
+  sourceRevision: string;
+} {
+  return (
+    entry.scopeEffect !== undefined &&
+    !!entry.author &&
+    !entry.author.toLowerCase().endsWith("[bot]") &&
+    entry.headSha !== undefined &&
+    entry.requestRevision !== undefined &&
+    entry.body.includes(entry.scopeEffect.quote) &&
+    entry.sourceRevision === feedbackSourceRevision(entry)
+  );
+}
+
+/** The original verified revision remains the authority for a closed inline thread. */
+export function verifiedFeedbackScopeSource(
+  entry: FeedbackLedgerEntry,
+  history: readonly FeedbackLedgerEntry[] = [],
+) {
+  if (entry.kind === "inline-comment" && entry.isCurrent === false) return undefined;
+  if (entry.scopeEffect) return hasVerifiedScopeEffect(entry) ? entry : undefined;
+  if (entry.kind !== "inline-comment") return undefined;
+
+  for (let i = history.length - 1; i >= 0; i--) {
+    const prior = history[i]!;
+    if (prior.kind !== entry.kind || prior.id !== entry.id) continue;
+    // Do not look behind edits, changed provenance, or disappearance. A later
+    // return to the same text does not itself reauthorize an older revision.
+    if (
+      prior.isCurrent === false ||
+      prior.author !== entry.author ||
+      prior.body !== entry.body ||
+      prior.createdAt !== entry.createdAt ||
+      prior.path !== entry.path ||
+      prior.originalLine !== entry.originalLine ||
+      (prior.originalCommitSha ?? prior.commitSha) !==
+        (entry.originalCommitSha ?? entry.commitSha) ||
+      prior.threadId !== entry.threadId ||
+      prior.parentReviewId !== entry.parentReviewId ||
+      prior.parentCommentId !== entry.parentCommentId
+    )
+      return undefined;
+    if (hasVerifiedScopeEffect(prior)) return prior;
+    if (prior.scopeEffect) return undefined;
+  }
+  return undefined;
+}
+
 export function isOutstandingFeedback(entry: FeedbackLedgerEntry): boolean {
   return (
     entry.isCurrent !== false &&
@@ -118,7 +246,8 @@ export function isOutstandingFeedback(entry: FeedbackLedgerEntry): boolean {
     entry.isResolved !== true &&
     (entry.actionability === "unclassified" ||
       (entry.actionability === "actionable" &&
-        (entry.unresolvedReason !== undefined ||
+        (entry.requests?.some((request) => request.status !== "verified-fixed") ||
+          entry.unresolvedReason !== undefined ||
           entry.verificationEvidence.length === 0 ||
           !["verified", "published"].includes(entry.status))))
   );

@@ -18,7 +18,10 @@ import {
   type BuildTaskSessionReviewPromptInput,
   type TaskSessionReviewDiff,
 } from "../opencode/build-task-session-review-prompt.js";
-import type { TaskSessionValidationResult } from "./run-task-session-validation.js";
+import {
+  hasLiveTaskSessionCheckEvidence,
+  type TaskSessionValidationResult,
+} from "./run-task-session-validation.js";
 import { TaskExecutionStore } from "./task-execution-store.js";
 import { loadOwnedTaskExecutionRecord } from "./task-execution-ownership.js";
 import { assertOwnedTaskWorktreePath } from "./run-task-session-implementation.js";
@@ -34,6 +37,18 @@ import {
 import type { TrelloCard } from "../trello/trello-client.js";
 import { getSessionLogPath } from "../logging/session-log.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
+import { readTaskScope, taskScopeCriterion } from "./task-scope.js";
+import {
+  describeReviewValidationEvidence,
+  reconcileObservedCheckGaps,
+} from "./review-validation-evidence.js";
+import {
+  collectReviewComparison,
+  renderCorrectionComparison,
+  renderReviewComparison,
+  retainReviewedComparison,
+  type ReviewComparisonGit,
+} from "./review-comparison.js";
 
 export class TaskSessionReviewError extends Error {
   constructor(
@@ -75,7 +90,8 @@ export interface RunTaskSessionReviewOptions {
     | "getIndexEntries"
     | "getUntrackedFiles"
     | "getDiff"
-  >;
+  > &
+    Partial<ReviewComparisonGit>;
   openCode: OpenCodeClient;
   validation: TaskSessionValidationResult;
   coverage: TaskSessionValidationResult | null;
@@ -186,7 +202,7 @@ export async function runTaskSessionReview(
     openCode,
     validation,
     coverage,
-    previousFindings,
+    previousFindings: cycleFindings,
     attachmentContext,
     feedbackContext,
     runOptions,
@@ -213,6 +229,14 @@ export async function runTaskSessionReview(
   }
 
   const storedPlan = planStore.read(card.id);
+  const scope = readTaskScope(project.id, card.id);
+  const previousFindings = cycleFindings?.length
+    ? cycleFindings
+    : record.reviewFindingHistory?.scopeRevision === scope?.revision
+      ? (record.reviewFindingHistory?.findings ?? cycleFindings)
+      : cycleFindings;
+  const requirements =
+    scope === null ? (storedPlan?.plan.requirements ?? []) : [taskScopeCriterion(scope)];
 
   if (
     storedPlan !== null &&
@@ -274,13 +298,44 @@ export async function runTaskSessionReview(
     );
   }
 
-  const diff = await collectCurrentDiff(git, worktreePath);
+  const comparison = await collectReviewComparison({
+    git,
+    projectId: project.id,
+    cardId: card.id,
+    worktree: worktreePath,
+    contentIdentity,
+  });
+  const previousIdentity = previousFindings?.length
+    ? record.reviewRepair?.finalReview?.reviewedContentIdentity
+    : undefined;
+  const parentHead = feedbackContext?.headSha ?? record.pullRequest?.headSha;
+  const correctionComparison = await renderCorrectionComparison({
+    git,
+    projectId: project.id,
+    cardId: card.id,
+    worktree: worktreePath,
+    comparison,
+    ...(previousIdentity === undefined ? {} : { previousIdentity }),
+    ...(parentHead === undefined ? {} : { parentHead }),
+  });
+  const diff =
+    comparison.status === "available" ? undefined : await collectCurrentDiff(git, worktreePath);
   const prompt = buildTaskSessionReviewPrompt({
     projectId: project.id,
     card,
     ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
+    ...(scope === null ? {} : { scope }),
     contentIdentity,
-    diff,
+    ...(diff === undefined ? {} : { diff }),
+    comparison: renderReviewComparison(project.id, comparison),
+    correctionComparison,
+    verificationEvidence: describeReviewValidationEvidence({
+      validation,
+      coverage,
+      contentIdentity,
+      record,
+      store: taskRecordStore,
+    }),
     validation,
     coverage,
     ...(previousFindings === undefined ? {} : { previousFindings }),
@@ -359,7 +414,8 @@ export async function runTaskSessionReview(
       review = parseImplementationReviewResult(JSON.parse(runResult.output) as unknown, {
         projectId: project.id,
         cardId: card.id,
-        requirementIds: (storedPlan?.plan.requirements ?? []).map((requirement) => requirement.id),
+        requirementIds: requirements.map((requirement) => requirement.id),
+        ...(scope === null ? {} : { scopeRevision: scope.revision }),
         contentIdentity,
         previousFindingIds: (previousFindings ?? []).map(({ id }) => id),
         previousFindings: (previousFindings ?? []).map(
@@ -402,8 +458,25 @@ export async function runTaskSessionReview(
     );
   }
 
+  retainReviewedComparison(project.id, card.id, comparison);
   return {
-    review: withReviewRequirementText(review, storedPlan?.plan.requirements ?? []),
+    review: withReviewRequirementText(
+      reconcileObservedCheckGaps(
+        review,
+        [validation, coverage].filter(
+          (result): result is TaskSessionValidationResult =>
+            result !== null &&
+            hasLiveTaskSessionCheckEvidence(result, {
+              project,
+              cardId: card.id,
+              expectedBranch,
+              operationKey,
+              worktreePath,
+            }),
+        ),
+      ),
+      requirements,
+    ),
     runResult,
     contentIdentity,
     previousFindings: (previousFindings ?? []).map(

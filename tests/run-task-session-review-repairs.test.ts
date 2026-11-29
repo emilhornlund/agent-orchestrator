@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectConfig } from "../src/config/config.js";
@@ -771,6 +772,276 @@ describe("runTaskSessionReviewWithRepairs", () => {
     expect(result.record.reviewRepair?.status).toBe("passed");
   });
 
+  it.each([
+    "environment",
+    "recovered-check",
+    "wording-only",
+    "still-blocked",
+    "missing-proof",
+  ] as const)(
+    "reconsiders blocked work after a documented prerequisite change with identical source (%s)",
+    async (change) => {
+      const f = fixture();
+      const unchanged = f.identity;
+      const oldEnvironment = "a".repeat(64);
+      const newEnvironment = ["environment", "still-blocked"].includes(change)
+        ? "b".repeat(64)
+        : oldEnvironment;
+      let executedChecks = 0;
+      const installCheck = (
+        store: TaskExecutionStore,
+        environmentIdentity: string,
+        passed: boolean,
+        observed = true,
+      ) => {
+        const record = store.read("card")!;
+        store.compareAndSwap("card", record.revision, {
+          ...record,
+          revision: record.revision + 1,
+          validationRepair: {
+            cycleId: "validation",
+            status: passed ? "passed" : "exhausted",
+            maxAttempts: 0,
+            evidence: {
+              command: "yarn validate",
+              startedAt: "2026-10-24T09:00:00.000Z",
+              completedAt: "2026-10-24T09:01:00.000Z",
+              diagnostic: passed ? "Dependency responded" : "Dependency was unavailable",
+              exitCode: passed ? 0 : 1,
+              status: passed ? "passed" : "failed",
+              contentIdentity: unchanged,
+              environmentIdentity,
+              ...(observed
+                ? { executionId: `00000000-0000-4000-8000-00000000000${++executedChecks}` }
+                : {}),
+            },
+          },
+        });
+      };
+      installCheck(f.store, oldEnvironment, false);
+      const finding = {
+        kind: "defect" as const,
+        summary: "The lookup does not handle an unavailable dependency",
+        detail: "It throws instead of using the agreed fallback.",
+        requirementIds: ["REQ-1"],
+        basis: {
+          anchor: "lookup-fallback",
+          evidence: "The configured check reproduced the failure.",
+          impact: "The lookup does not return a result.",
+          actionability: "actionable" as const,
+        },
+      };
+      const common = {
+        projectId: "project",
+        cardId: "card",
+        operationKey: "operation",
+        expectedPrimarySessionId: "primary-session",
+        maxAttempts: 1,
+        getCurrentContentIdentity: async () => f.identity,
+        rerunQuality: async () => undefined,
+      };
+      const initial = await runTaskSessionReviewWithRepairs({
+        ...common,
+        store: f.store,
+        rerunQuality: async () => {
+          // The blocked disposition must retain the environment at reservation,
+          // even when the ensuing validation already observes the new one.
+          if (change === "environment") installCheck(f.store, newEnvironment, false);
+        },
+        runReview: async () => ({
+          contentIdentity: unchanged,
+          review: { ...f.makeReview("fail"), scopeRevision: 1, blockingFindings: [finding] },
+        }),
+        repair: async (review) => ({
+          version: 1,
+          findingDispositions: [
+            {
+              findingId: review.blockingFindings[0]!.id!,
+              status: "blocked",
+              rationale: "The dependency cannot be exercised in the current environment.",
+              prerequisite: "A working dependency connection.",
+            },
+          ],
+          requirementDispositions: [],
+        }),
+      });
+      expect(initial.record.reviewRepair?.stopReason).toBe("no-change");
+      expect(initial.attempts).toBe(1);
+      const retained = initial.record.reviewRepair!.findings![0]!;
+      expect(retained.primaryDisposition).toMatchObject({
+        status: "blocked",
+        reviewedContentIdentity: unchanged,
+      });
+
+      const store = new TaskExecutionStore(path.join(root, "state"), f.project);
+      if (change !== "environment")
+        installCheck(
+          store,
+          newEnvironment,
+          change === "recovered-check" || change === "missing-proof",
+          change !== "missing-proof",
+        );
+      // Supply a fresh, authorized review episode with the saved finding. Both
+      // source snapshots and its stable material ID are identical at decision time.
+      const checkpoint = store.read("card")!;
+      store.compareAndSwap("card", checkpoint.revision, {
+        ...checkpoint,
+        revision: checkpoint.revision + 1,
+        reviewFindingHistory: { scopeRevision: 1, findings: [retained] },
+      });
+      const repair = vi.fn(async () => f.advanceIdentity());
+      const runReview = vi.fn(async () => {
+        const changed = f.identity !== unchanged;
+        return {
+          contentIdentity: f.identity,
+          review: {
+            ...f.makeReview(changed ? "pass" : "fail"),
+            scopeRevision: 1,
+            blockingFindings: changed
+              ? []
+              : [
+                  {
+                    ...finding,
+                    id: retained.id,
+                    basis:
+                      change === "still-blocked"
+                        ? {
+                            ...finding.basis,
+                            actionability: "blocked" as const,
+                            prerequisite: "Dependency still unavailable.",
+                          }
+                        : {
+                            ...finding.basis,
+                            evidence: "Rephrased diagnostic for the same behavior.",
+                          },
+                  },
+                ],
+            previousFindingAssessments: [
+              {
+                findingId: retained.id,
+                status: changed ? ("resolved" as const) : ("unresolved" as const),
+              },
+            ],
+          },
+        };
+      });
+      const options = {
+        ...common,
+        store,
+        reviewCycleId: "next-authorized-review",
+        repair,
+        runReview,
+      };
+      const allowed = change === "environment" || change === "recovered-check";
+      const result = await runTaskSessionReviewWithRepairs(options);
+      expect(repair).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(result.attempts).toBe(allowed ? 1 : 0);
+      expect(result.review.verdict).toBe(allowed ? "pass" : "fail");
+      if (!allowed) expect(result.record.reviewRepair?.stopReason).toBe("blocked-prerequisite");
+      await runTaskSessionReviewWithRepairs({
+        ...options,
+        store: new TaskExecutionStore(path.join(root, "state"), f.project),
+      });
+      expect(repair).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(runReview).toHaveBeenCalledTimes(allowed ? 2 : 1);
+    },
+  );
+
+  it("resolves two material findings across partial repairs without replacing their IDs or replaying them", async () => {
+    const f = fixture();
+    const file = path.join(f.project.repository.path, "fixture.ts");
+    fs.writeFileSync(file, "export const keepLast = false;\nexport const sortIds = false;\n");
+    const source = () => fs.readFileSync(file, "utf8");
+    const identity = async () => `sha256:${createHash("sha256").update(source()).digest("hex")}`;
+    const issues = [
+      { anchor: "keepLast", impact: "A later result does not replace an earlier result." },
+      { anchor: "sortIds", impact: "The same IDs can be returned in a different order." },
+    ];
+    const stillDefective = (anchor: string) => source().includes(`const ${anchor} = false;`);
+    const repairInputs: string[][] = [];
+    const repairs = vi.fn(async (review: ImplementationReviewResult) => {
+      const finding = review.blockingFindings[0]!;
+      repairInputs.push(review.blockingFindings.map(({ id }) => id!));
+      const anchor = finding.basis!.anchor;
+      fs.writeFileSync(
+        file,
+        `\n${source().replace(`const ${anchor} = false;`, `const ${anchor} = true;`)}`,
+      );
+    });
+    const quality = vi.fn(async () => undefined);
+    const reviewCalls: string[] = [];
+    const options = {
+      projectId: "project",
+      cardId: "card",
+      operationKey: "operation",
+      expectedPrimarySessionId: "primary-session",
+      maxAttempts: 3,
+      runReview: async (
+        previous: readonly NonNullable<
+          NonNullable<TaskExecutionRecord["reviewRepair"]>["findings"]
+        >[number][],
+      ) => {
+        const contentIdentity = await identity();
+        reviewCalls.push(contentIdentity);
+        const remaining = issues.filter(({ anchor }) => stillDefective(anchor));
+        const review: ImplementationReviewResult = {
+          ...f.makeReview(remaining.length === 0 ? "pass" : "fail"),
+          reviewedContentIdentity: contentIdentity,
+          blockingFindings: remaining.map(({ anchor, impact }) => {
+            const id = previous.find(({ basis }) => basis?.anchor === anchor)?.id;
+            const line =
+              source()
+                .split("\n")
+                .findIndex((entry) => entry.includes(`const ${anchor} =`)) + 1;
+            return {
+              ...(id === undefined ? {} : { id }),
+              kind: "defect",
+              summary: previous.length === 0 ? `Missing ${anchor}` : `Still not applying ${anchor}`,
+              detail: impact,
+              location: { filePath: "fixture.ts", line },
+              basis: {
+                anchor,
+                actionability: "actionable",
+                impact,
+                evidence: `fixture.ts:${line}`,
+              },
+            };
+          }),
+          previousFindingAssessments: previous.map(({ id, basis }) => ({
+            findingId: id,
+            status: stillDefective(basis!.anchor) ? "unresolved" : "resolved",
+          })),
+        };
+        return { review, contentIdentity };
+      },
+      repair: repairs,
+      rerunQuality: quality,
+      getCurrentContentIdentity: identity,
+    };
+    const result = await runTaskSessionReviewWithRepairs({ ...options, store: f.store });
+    const found = result.record.reviewRepair?.findings ?? [];
+    const originalIds = found.map(({ id }) => id);
+    expect(found.map(({ basis, status }) => [basis?.anchor, status])).toEqual([
+      ["keepLast", "resolved"],
+      ["sortIds", "resolved"],
+    ]);
+    expect(new Set(originalIds).size).toBe(2);
+    expect(repairInputs).toEqual([originalIds, [originalIds[1]]]);
+    expect(quality).toHaveBeenCalledTimes(2);
+    expect(new Set(reviewCalls).size).toBe(3);
+    expect(result).toMatchObject({
+      attempts: 2,
+      review: { verdict: "pass", blockingFindings: [] },
+    });
+
+    const store = new TaskExecutionStore(path.join(root, "state"), f.project);
+    const resumed = await runTaskSessionReviewWithRepairs({ ...options, store });
+    expect(resumed.contentIdentity).toBe(result.contentIdentity);
+    expect(resumed.record.reviewRepair?.findings).toEqual(found);
+    expect(repairs).toHaveBeenCalledTimes(2);
+    expect(reviewCalls).toHaveLength(3);
+  });
+
   it("keeps earlier findings traceable while recording newly discovered defects", async () => {
     const f = fixture();
     let pass = 0;
@@ -1071,6 +1342,101 @@ describe("runTaskSessionReviewWithRepairs", () => {
     await run();
     expect(reviewRun).toHaveBeenCalledOnce();
     expect(repair).toHaveBeenCalledOnce();
+  });
+
+  it("retains a required verification gap without consuming a repair writer across restart", async () => {
+    const f = fixture();
+    const repair = vi.fn();
+    const review = vi.fn(async () => ({
+      review: {
+        ...f.makeReview("pass"),
+        verdict: "fail" as const,
+        verificationGaps: [
+          {
+            id: "frozen-install",
+            summary: "Missing frozen install",
+            required: true,
+            command: "yarn install --frozen-lockfile",
+          },
+        ],
+      },
+      contentIdentity: f.identity,
+    }));
+    const run = () =>
+      runTaskSessionReviewWithRepairs({
+        store: f.store,
+        maxAttempts: 2,
+        projectId: "project",
+        cardId: "card",
+        operationKey: "operation",
+        expectedPrimarySessionId: "primary-session",
+        runReview: review,
+        repair,
+        rerunQuality: async () => {},
+        getCurrentContentIdentity: async () => f.identity,
+      });
+    await expect(run()).resolves.toMatchObject({
+      attempts: 0,
+      review: { verdict: "fail" },
+      record: {
+        reviewRepair: { stopReason: "verification-required", status: "exhausted" },
+      },
+    });
+    await run();
+    expect(repair).not.toHaveBeenCalled();
+    expect(review).toHaveBeenCalledOnce();
+  });
+
+  it("independently adjudicates an evidence-backed dispute once without another source repair", async () => {
+    const f = fixture();
+    const review = vi.fn<Parameters<typeof runTaskSessionReviewWithRepairs>[0]["runReview"]>();
+    review.mockResolvedValueOnce({ review: f.makeReview("fail"), contentIdentity: f.identity });
+    review.mockImplementationOnce(async (prior) => ({
+      review: {
+        ...f.makeReview("pass"),
+        previousFindingAssessments: prior.map(({ id }) => ({ findingId: id, status: "resolved" })),
+      },
+      contentIdentity: f.identity,
+    }));
+    const repair = vi.fn(async (failed: ImplementationReviewResult) => ({
+      version: 1 as const,
+      findingDispositions: failed.blockingFindings.map(({ id }) => ({
+        findingId: id!,
+        status: "disputed" as const,
+        evidence: ["Existing task regression fixture"],
+        rationale:
+          "The behavior matches the authorized requirement, not the suggested alternate design.",
+      })),
+      requirementDispositions: failed.requirementAssessments
+        .filter(({ status }) => status === "unsatisfied")
+        .map(({ requirementId }) => ({
+          requirementId,
+          status: "disputed" as const,
+          evidence: ["Existing task regression fixture"],
+          rationale: "The authorized behavior is implemented.",
+        })),
+    }));
+    const run = () =>
+      runTaskSessionReviewWithRepairs({
+        store: f.store,
+        maxAttempts: 2,
+        projectId: "project",
+        cardId: "card",
+        operationKey: "operation",
+        expectedPrimarySessionId: "primary-session",
+        runReview: review,
+        repair,
+        rerunQuality: async () => {},
+        getCurrentContentIdentity: async () => f.identity,
+      });
+    await expect(run()).resolves.toMatchObject({
+      review: { verdict: "pass" },
+      attempts: 1,
+      record: { reviewRepair: { disputeAssessment: { status: "completed" } } },
+    });
+    await run();
+    expect(repair).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledTimes(2);
   });
 
   it("continues after a primary stop request and a failed independent review until the budget is exhausted", async () => {

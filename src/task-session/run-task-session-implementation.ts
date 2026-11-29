@@ -12,6 +12,7 @@ import {
   type OpenCodeRunResult,
 } from "../opencode/opencode-client.js";
 import { buildTaskSessionImplementationPrompt } from "../opencode/build-task-session-implementation-prompt.js";
+import { cardWithOriginalTaskScope, readTaskScope } from "./task-scope.js";
 import type { CardAttachmentPromptContext } from "../context/card-attachment-prompt.js";
 import type { TrelloCard } from "../trello/trello-client.js";
 import { loadOwnedTaskExecutionRecord } from "./task-execution-ownership.js";
@@ -275,9 +276,10 @@ export async function runTaskSessionImplementation(
     );
   }
 
+  const originalCard = cardWithOriginalTaskScope(card, readTaskScope(projectId, card.id));
   const prompt = buildTaskSessionImplementationPrompt({
     projectId,
-    card,
+    card: originalCard,
     ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
     ...(storedPlan?.verification === undefined
       ? {}
@@ -335,7 +337,7 @@ export async function runTaskSessionImplementation(
           buildPrimarySessionContext({
             git: recoveryGit,
             projectId,
-            card,
+            card: originalCard,
             attemptId: recoveryAttemptId ?? record.operationKey,
             worktreePath,
             record,

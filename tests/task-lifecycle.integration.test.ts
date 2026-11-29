@@ -1031,6 +1031,10 @@ describe("task lifecycle through pollProject", () => {
           };
         }
         const cardId = path.basename(options.cwd).split("--")[0]!;
+        const scopeRevision = options.prompt.match(/"scopeRevision":\s*(\d+)/u)?.[1];
+        const scopeEcho =
+          scopeRevision === undefined ? {} : { scopeRevision: Number(scopeRevision) };
+        const reviewedRequirementId = scopeRevision === undefined ? "REQ-1" : "CARD";
         openCodeCards.push(cardId);
         if (
           ciQuality === "validation" &&
@@ -1063,12 +1067,13 @@ describe("task lifecycle through pollProject", () => {
               version: 1,
               projectId: project.id,
               cardId,
+              ...scopeEcho,
               reviewedContentIdentity: await getTaskSessionSourceSnapshotIdentity(git, options.cwd),
               verdict: "pass",
               blockingFindings: [],
               requirementAssessments: [
                 {
-                  requirementId: "REQ-1",
+                  requirementId: reviewedRequirementId,
                   status: "satisfied",
                   details: "Task preserved after target merge",
                   evidence: ["app.js"],
@@ -1172,10 +1177,11 @@ describe("task lifecycle through pollProject", () => {
                 version: 1,
                 projectId: project.id,
                 cardId,
+                ...scopeEcho,
                 verdict: repaired ? "pass" : "fail",
                 requirementAssessments: [
                   {
-                    requirementId: "REQ-1",
+                    requirementId: reviewedRequirementId,
                     status: repaired ? "satisfied" : "unsatisfied",
                     details: "Feedback correction review",
                     evidence: repaired ? ["app.js"] : [],
@@ -1234,10 +1240,11 @@ describe("task lifecycle through pollProject", () => {
               version: 1,
               projectId: project.id,
               cardId,
+              ...scopeEcho,
               verdict,
               requirementAssessments: [
                 {
-                  requirementId: "REQ-1",
+                  requirementId: reviewedRequirementId,
                   status: verdict === "pass" ? "satisfied" : "unsatisfied",
                   details:
                     verdict === "pass"
@@ -1290,10 +1297,11 @@ describe("task lifecycle through pollProject", () => {
                 version: 1,
                 projectId: project.id,
                 cardId,
+                ...scopeEcho,
                 verdict: "pass",
                 requirementAssessments: [
                   {
-                    requirementId: "REQ-1",
+                    requirementId: reviewedRequirementId,
                     status: "satisfied",
                     details: "The initial implementation meets the request.",
                     evidence: ["app.js"],
@@ -1317,10 +1325,11 @@ describe("task lifecycle through pollProject", () => {
               version: 1,
               projectId: project.id,
               cardId,
+              ...scopeEcho,
               verdict: "fail",
               requirementAssessments: [
                 {
-                  requirementId: "REQ-1",
+                  requirementId: reviewedRequirementId,
                   status: "unsatisfied",
                   details: "The prepared source loses the requested value after reload.",
                   evidence: [],
@@ -1506,10 +1515,11 @@ describe("task lifecycle through pollProject", () => {
               version: 1,
               projectId: project.id,
               cardId,
+              ...scopeEcho,
               verdict: incidentAdvisoryFinding ? "fail" : "pass",
               requirementAssessments: [
                 {
-                  requirementId: "REQ-1",
+                  requirementId: reviewedRequirementId,
                   status: "satisfied",
                   details: "Implemented",
                   evidence: ["app.js"],
@@ -2412,7 +2422,11 @@ describe("task lifecycle through pollProject", () => {
           expect(firstPr?.body).toContain(
             "The changed publication source restores the default value.",
           );
-          expect(firstPr?.body).toContain("REQ-1");
+          expect(firstPr?.body).toContain("Unmet requirement:");
+          expect(store.read("first")?.publicationQuality?.review).toMatchObject({
+            scopeRevision: 1,
+            requirementAssessments: [{ requirementId: "CARD", status: "unsatisfied" }],
+          });
           expect(firstPr?.body).toContain("unsatisfied");
           expect(firstPr?.body).toMatch(/Independent AI review: failed/iu);
         } else {

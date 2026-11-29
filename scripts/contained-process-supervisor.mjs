@@ -5,9 +5,22 @@ import { spawn } from "node:child_process";
 import process from "node:process";
 import { Buffer } from "node:buffer";
 
-// This program may broadcast signals only as init of a private PID namespace.
-// Its private status/control descriptors are not inherited by the task payload.
-if (process.pid !== 1) process.exit(125);
+const [parentNamespace, command, ...args] = process.argv.slice(2);
+// Only the child of our shell init in a new PID namespace may broadcast signals.
+// The status/control descriptors are not inherited by the task payload.
+try {
+  const namespace = fs.readlinkSync("/proc/self/ns/pid");
+  if (
+    process.ppid !== 1 ||
+    !/^pid:\[\d+\]$/u.test(parentNamespace ?? "") ||
+    namespace === parentNamespace ||
+    fs.readlinkSync("/proc/1/ns/pid") !== namespace ||
+    fs.readlinkSync("/proc/1/exe") !== fs.realpathSync("/bin/sh")
+  )
+    process.exit(125);
+} catch {
+  process.exit(125);
+}
 const report = (value) => {
   try {
     const bytes = Buffer.from(`${JSON.stringify(value)}\n`);
@@ -54,7 +67,6 @@ control.on("data", (chunk) => {
 control.on("error", () => {
   /* Parent death is also covered by --die-with-parent. */
 });
-const [command, ...args] = process.argv.slice(2);
 if (!command) {
   report({ type: "result", spawned: false, errorCode: "EINVAL", code: null, signal: null });
   process.exit(125);
@@ -84,7 +96,7 @@ child.once("exit", (code, signal) => {
   if (reported) return;
   reported = true;
   report({ type: "result", spawned: true, code, signal });
-  // Namespace init exit terminates all remaining descendants in the kernel,
-  // including grandchildren which created another session or ignored SIGTERM.
+  // The shell init waits for this status supervisor. Init exit then terminates
+  // remaining descendants in the kernel, including detached process groups.
   process.exit(code ?? 128 + (os.constants.signals[signal] ?? 1));
 });

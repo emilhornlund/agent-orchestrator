@@ -11,6 +11,7 @@ import { runWithPrimaryTaskSession } from "./primary-task-session.js";
 import type { PendingPrimaryInspection } from "./run-primary-operation.js";
 import { TaskExecutionStore } from "./task-execution-store.js";
 import { TaskPlanStore, type StoredTaskPlan } from "./task-plan-store.js";
+import { cardWithOriginalTaskScope, readTaskScope } from "./task-scope.js";
 import {
   parseTaskPlanningResult,
   type TaskClarificationResult,
@@ -107,7 +108,13 @@ export async function runTaskPlanningOperation(
     );
   }
 
-  const prompt = buildTaskPlanningPrompt(projectId, card, attachments, attachmentContext);
+  const scope = readTaskScope(projectId, card.id);
+  const prompt = buildTaskPlanningPrompt(
+    projectId,
+    cardWithOriginalTaskScope(card, scope),
+    attachments,
+    attachmentContext,
+  );
   const runResult = await runWithPrimaryTaskSession(
     taskRecordStore,
     openCode,

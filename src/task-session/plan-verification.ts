@@ -83,6 +83,7 @@ export function buildPlanVerificationPrompt(input: PlanVerificationPromptInput):
     "Persisted plan to verify:",
     JSON.stringify(input.plan, null, 2),
     "Compare every original task requirement and relevant attachment context against the plan. Report omitted requirements, unsupported or misrepresented requirements, and invented scope. Do not approve based only on formatting or process success.",
+    "This review is advice for the implementer. An objection, design preference, or proposed verification cannot itself add a mandatory requirement.",
     "Return only a JSON object with version, projectId, cardId, planRevision, verdict, and findings. Use verdict 'pass' only when the plan accurately and completely covers the task, with an empty findings array. Use verdict 'fail' with one or more concrete findings otherwise.",
     "Each finding must have kind ('missing-requirement', 'unsupported-requirement', or 'invented-scope'), optional requirementId, and a specific detail. Do not use tools or modify files.",
     JSON.stringify(

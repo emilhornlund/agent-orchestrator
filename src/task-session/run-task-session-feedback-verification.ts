@@ -7,11 +7,18 @@ import { getSessionLogPath } from "../logging/session-log.js";
 import type { FeedbackLedgerEntry } from "./feedback-ledger.js";
 import type { TaskPlan } from "./task-plan.js";
 import {
+  feedbackVerificationInputs,
   parseFeedbackVerificationResult,
   type FeedbackVerificationResult,
 } from "./feedback-verification.js";
 import { assertOwnedTaskWorktreePath } from "./run-task-session-implementation.js";
 import { getTaskSessionSourceSnapshotIdentity } from "./source-snapshot.js";
+import {
+  collectReviewComparison,
+  renderCorrectionComparison,
+  renderReviewComparison,
+  type ReviewComparisonGit,
+} from "./review-comparison.js";
 import {
   decideHumanReviewPublication,
   type VerifiedPublicationDecisionInput,
@@ -22,6 +29,7 @@ export interface RunTaskSessionFeedbackVerificationOptions {
   card: TrelloCard;
   expectedBranch: string;
   expectedHeadSha: string;
+  feedbackParentSha?: string;
   worktreePath: string;
   approvedPlan?: TaskPlan;
   actionableFeedback: readonly FeedbackLedgerEntry[];
@@ -34,7 +42,8 @@ export interface RunTaskSessionFeedbackVerificationOptions {
     | "getIndexEntries"
     | "getUntrackedFiles"
     | "getDiff"
-  >;
+  > &
+    Partial<ReviewComparisonGit>;
   openCode: OpenCodeClient;
   runOptions: Omit<
     OpenCodeRunOptions,
@@ -85,17 +94,38 @@ export async function runTaskSessionFeedbackVerification(
       "Feedback verification PR head does not match the current task head",
     );
   }
-  const [stagedDiff, unstagedDiff] = await Promise.all([
-    options.git.getDiff(options.worktreePath, true),
-    options.git.getDiff(options.worktreePath),
-  ]);
+  const comparison = await collectReviewComparison({
+    git: options.git,
+    projectId: options.project.id,
+    cardId: options.card.id,
+    worktree: options.worktreePath,
+    contentIdentity: identity,
+  });
+  const correction = await renderCorrectionComparison({
+    git: options.git,
+    worktree: options.worktreePath,
+    projectId: options.project.id,
+    cardId: options.card.id,
+    comparison,
+    ...(options.feedbackParentSha === undefined ? {} : { parentHead: options.feedbackParentSha }),
+  });
+  const currentDiff =
+    comparison.status === "available"
+      ? `Cumulative and task-attributed changes:\n${renderReviewComparison(options.project.id, comparison)}`
+      : [
+          "Cumulative comparison unavailable; current overlay only:",
+          ...(await Promise.all([
+            options.git.getDiff(options.worktreePath, true),
+            options.git.getDiff(options.worktreePath),
+          ])),
+        ].join("\n");
   const prompt = buildTaskSessionFeedbackVerificationPrompt({
     projectId: options.project.id,
     card: options.card,
     ...(options.approvedPlan === undefined ? {} : { approvedPlan: options.approvedPlan }),
     currentHeadSha: headSha,
     contentIdentity: identity,
-    currentDiff: ["Staged diff:", stagedDiff, "Unstaged diff:", unstagedDiff].join("\n"),
+    currentDiff: `${currentDiff}\nCorrection-specific comparison from the observed feedback parent:\n${correction}`,
     actionableFeedback: options.actionableFeedback,
     qualityEvidence: options.qualityEvidence,
   });
@@ -149,7 +179,9 @@ export async function runTaskSessionFeedbackVerification(
       cardId: options.card.id,
       headSha,
       contentIdentity: identity,
-      actionableFeedbackIds: options.actionableFeedback.map((item) => `${item.kind}:${item.id}`),
+      actionableFeedbackIds: feedbackVerificationInputs(options.actionableFeedback).map(
+        ({ feedbackId }) => feedbackId,
+      ),
     });
   } catch (error) {
     throw new TaskSessionFeedbackVerificationError(
@@ -197,11 +229,13 @@ export async function runAdvisoryTaskSessionFeedbackVerification(
       cardId: options.card.id,
       headSha: head,
       contentIdentity: identity,
-      dispositions: options.actionableFeedback.map((entry) => ({
-        feedbackId: `${entry.kind}:${entry.id}`,
-        status: "uncertain" as const,
-        reason: "Independent AI feedback verification was inconclusive; human review required",
-      })),
+      dispositions: feedbackVerificationInputs(options.actionableFeedback).map(
+        ({ feedbackId }) => ({
+          feedbackId,
+          status: "uncertain" as const,
+          reason: "Independent AI feedback verification was inconclusive; human review required",
+        }),
+      ),
     };
   }
 }

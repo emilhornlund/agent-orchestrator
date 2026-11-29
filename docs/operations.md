@@ -659,14 +659,15 @@ than using forced termination as normal deployment. Orderly signal shutdown exit
 is not reported as a task failure.
 
 Managed commands require Linux Bubblewrap and working PID/user/mount namespaces. Each Git, GitHub
-CLI, OpenCode and shell execution has a private PID namespace; the packaged
-`scripts/contained-process-supervisor.mjs` runs as namespace init. Graceful signals reach
-descendants through a private control pipe. After the payload exits, kernel namespace teardown stops
-remaining descendants, including processes that detached into another session. Hard termination and
-close verification remain bounded; missing close or malformed process evidence retains the ownership
-fence. Payload exit code/signal and supervisor exit status are recorded separately, rather than
-treating a wrapper exit code as the payload result. Process PIDs in the command's own output belong
-to its namespace and must not be used as host PIDs for manual signalling.
+CLI, OpenCode and shell execution has a private PID namespace. A shell init reaps adopted children
+while waiting for the packaged `scripts/contained-process-supervisor.mjs`, which verifies the
+namespace and delivers graceful signals through a private control pipe. After the payload exits,
+kernel namespace teardown stops remaining descendants, including processes that detached into
+another session. Hard termination and close verification remain bounded; missing close or malformed
+process evidence retains the ownership fence. Payload exit code/signal and supervisor exit status
+are recorded separately, rather than treating a wrapper exit code as the payload result. Process
+PIDs in the command's own output belong to its namespace and must not be used as host PIDs for
+manual signalling.
 
 Intentional typed cancellation during startup follows the same successful shutdown path. Real tool
 failures, timeouts, evidence failures and mixed failure/cancellation aggregates retain failure

@@ -36,7 +36,7 @@ function git(cwd: string, ...args: string[]): string {
   return fixture.git(cwd, ...args);
 }
 
-async function publishedTask(conflict = false) {
+async function publishedTask(conflict = false, validationConfigured = true) {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "additive-maintenance-"));
   fixture = createIsolatedGitFixture(root);
   const remote = path.join(root, "remote.git"),
@@ -71,7 +71,7 @@ async function publishedTask(conflict = false) {
       github: "owner/repo",
       defaultBranch: "main",
       gitIdentity: { name: "Agent", email: "agent@example.test" },
-      validationCommand: "test",
+      ...(validationConfigured ? { validationCommand: "test" } : {}),
     },
     opencode: { timeoutMinutes: 1, remediation: { maxPasses: 1 } },
     trello: { reviewListId: "review" },
@@ -271,13 +271,23 @@ describe("additive published PR maintenance", () => {
       expect(body).toContain("## Quality checks");
       expect(body).toContain("CI: pending.");
       expect(f.options.maintenanceStore.inspect()[0]?.qualityVerification?.status).toBe(
-        "uncertain",
+        kind === "unconfigured" ? "passed" : "uncertain",
       );
       expect(git(f.source, "ls-remote", "origin", "refs/heads/agent/card")).toContain(
         git(f.worktree, "rev-parse", "HEAD"),
       );
     },
   );
+
+  it("retains passing prepared maintenance evidence when local checks are unconfigured", async () => {
+    const f = await publishedTask(false, false);
+    await maintainOutdatedPr(f.options);
+    expect(f.options.maintenanceStore.inspect()[0]?.qualityVerification).toMatchObject({
+      status: "passed",
+      validation: { status: "skipped", command: "" },
+      coverage: null,
+    });
+  });
 
   it("preserves staged unrelated output and refuses its inclusion in a merge commit", async () => {
     const f = await publishedTask();

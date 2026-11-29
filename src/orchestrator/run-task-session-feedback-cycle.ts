@@ -22,12 +22,21 @@ import type { ObservedTaskSessionReviewCard } from "./observe-task-session-revie
 import { runTaskSessionFeedbackRemediation } from "../task-session/run-task-session-feedback-remediation.js";
 import { runAdvisoryTaskSessionFeedbackVerification } from "../task-session/run-task-session-feedback-verification.js";
 import { publishVerifiedFeedbackReplies } from "../task-session/publish-verified-feedback-replies.js";
-import type { FeedbackVerificationResult } from "../task-session/feedback-verification.js";
+import {
+  applyFeedbackDispositions,
+  feedbackVerificationBinding,
+  feedbackVerificationInputs,
+  parseFeedbackVerificationResult,
+  reconcileFeedbackVerification,
+  type FeedbackVerificationResult,
+} from "../task-session/feedback-verification.js";
+import { verifiedFeedbackScopeLines } from "../opencode/task-scope-prompt.js";
 import { reconcileFeedbackRound } from "../task-session/reconcile-feedback-round.js";
 import { FeedbackLedgerStore } from "../task-session/feedback-ledger-store.js";
 import {
   canReplyToFeedback,
   isOutstandingFeedback,
+  type FeedbackLedger,
   type FeedbackLedgerEntry,
 } from "../task-session/feedback-ledger.js";
 import { verifyExistingPrOpen } from "./verify-existing-pr-open.js";
@@ -106,6 +115,7 @@ export interface RunTaskSessionFeedbackCycleOptions {
   worktreePath: string;
   /** Supplied only by verified recovery of the original journaled commit. */
   recoveredCommitSha?: string;
+  recoveredAlreadyPublished?: boolean;
   attachmentContext?: CardAttachmentPromptContext;
   prepareAttachmentContext?: () => Promise<CardAttachmentPromptContext | undefined>;
   signal: AbortSignal;
@@ -126,6 +136,20 @@ function updateRecord(
   });
 }
 
+const storedEvidence = (result: TaskSessionValidationResult) => ({
+  command: result.command,
+  startedAt: result.startedAt,
+  completedAt: result.completedAt,
+  exitCode: result.exitCode,
+  status: result.status,
+  diagnostic: result.diagnostic,
+  ...(result.executionId === undefined ? {} : { executionId: result.executionId }),
+  ...(result.environmentIdentity === undefined
+    ? {}
+    : { environmentIdentity: result.environmentIdentity }),
+  contentIdentity: result.contentIdentity,
+});
+
 export function persistQualityEvidence(
   store: TaskExecutionStore,
   record: TaskExecutionRecord,
@@ -133,15 +157,6 @@ export function persistQualityEvidence(
   validation: TaskSessionValidationResult,
   coverage: TaskSessionValidationResult,
 ): TaskExecutionRecord {
-  const storedEvidence = (result: TaskSessionValidationResult) => ({
-    command: result.command,
-    startedAt: result.startedAt,
-    completedAt: result.completedAt,
-    exitCode: result.exitCode,
-    status: result.status,
-    diagnostic: result.diagnostic,
-    contentIdentity: result.contentIdentity,
-  });
   const status =
     validation.status === "skipped" && coverage.status === "skipped"
       ? "skipped"
@@ -171,7 +186,10 @@ export function persistQualityEvidence(
   });
 }
 
-function toFeedbackEntries(observation: ObservedTaskSessionReviewCard): FeedbackLedgerEntry[] {
+function toFeedbackEntries(
+  observation: ObservedTaskSessionReviewCard,
+  previous: FeedbackLedger | null,
+): FeedbackLedgerEntry[] {
   const entries: FeedbackLedgerEntry[] = [];
   const isHuman = (item: { author: string | null; authorIsBot?: boolean; body: string | null }) =>
     item.author !== null &&
@@ -179,15 +197,47 @@ function toFeedbackEntries(observation: ObservedTaskSessionReviewCard): Feedback
     !item.author.toLowerCase().endsWith("[bot]") &&
     item.author.toLowerCase() !== observation.automationActor?.toLowerCase();
   for (const review of observation.requestedChanges?.feedback.reviews ?? []) {
-    if (isHuman(review) && review.body !== null && review.body.trim().length > 0) {
+    const historicalBody = review.supersededBody ?? (review.supersessionOnly ? review.body : null);
+    const last =
+      historicalBody === null
+        ? undefined
+        : previous?.entries.find(
+            (entry) =>
+              entry.kind === "review" &&
+              entry.id === String(review.id) &&
+              entry.author === review.author,
+          );
+    const prior =
+      last?.isCurrent === false
+        ? [...(previous?.history ?? [])]
+            .reverse()
+            .find(
+              (entry) =>
+                entry.kind === last.kind &&
+                entry.id === last.id &&
+                entry.author === last.author &&
+                entry.sourceRevision === last.sourceRevision &&
+                entry.isCurrent !== false,
+            )
+        : last;
+    // A superseding vote can retire the verdict without withdrawing its work.
+    // Keep the latest provider text; classification still validates explicit
+    // supersession and the ledger retains attempted/reply state by revision.
+    const retainRequest = prior?.actionability === "actionable" && isOutstandingFeedback(prior);
+    const body = retainRequest ? historicalBody : review.body;
+    if (isHuman(review) && body !== null && body.trim().length > 0) {
       entries.push({
         kind: "review",
         id: String(review.id),
         author: review.author,
         createdAt: review.submittedAt,
         updatedAt: null,
-        body: review.body,
-        ...(review.supersessionOnly === true ? { supersessionOnly: true } : {}),
+        body,
+        ...(review.state === undefined ? {} : { reviewState: review.state }),
+        ...(review.authorAssociation === undefined
+          ? {}
+          : { authorAssociation: review.authorAssociation }),
+        ...(review.supersessionOnly === true && !retainRequest ? { supersessionOnly: true } : {}),
         ...(review.commitSha === undefined ? {} : { commitSha: review.commitSha }),
         headSha: observation.headSha,
         actionability: "unclassified",
@@ -201,9 +251,20 @@ function toFeedbackEntries(observation: ObservedTaskSessionReviewCard): Feedback
         kind: "inline-comment",
         id: String(comment.id),
         author: comment.author,
-        createdAt: review.submittedAt,
-        updatedAt: null,
+        createdAt: comment.createdAt ?? review.submittedAt,
+        createdAtSource: comment.createdAt === undefined ? "parent-review-submission" : "provider",
+        updatedAt: comment.updatedAt ?? null,
         body: comment.body,
+        parentReviewId: String(comment.reviewId ?? review.id),
+        ...(comment.parentCommentId === undefined
+          ? {}
+          : { parentCommentId: String(comment.parentCommentId) }),
+        ...(comment.originalCommitSha === undefined
+          ? {}
+          : { originalCommitSha: comment.originalCommitSha }),
+        ...(comment.authorAssociation === undefined
+          ? {}
+          : { authorAssociation: comment.authorAssociation }),
         ...(comment.commitSha === undefined ? {} : { commitSha: comment.commitSha }),
         headSha: observation.headSha,
         ...(comment.path === undefined ? {} : { path: comment.path }),
@@ -272,7 +333,7 @@ export async function refreshCurrentTaskFeedback(options: {
     const result = await classifyCurrentFeedback({
       ...options,
       pullRequestUrl: options.observation.pullRequestUrl,
-      incoming: toFeedbackEntries(options.observation),
+      incoming: toFeedbackEntries(options.observation, previous),
       previous: previous?.entries ?? [],
       history: previous?.history ?? [],
       ...(checkpoint === undefined
@@ -446,7 +507,10 @@ export async function runTaskSessionFeedbackCycle(
       cardId: card.id,
       branch: lookup.headBranch,
       pullRequestUrl: observation.pullRequestUrl,
-      expectedHeadSha: observation.headSha,
+      expectedHeadSha:
+        options.recoveredAlreadyPublished && options.recoveredCommitSha !== undefined
+          ? options.recoveredCommitSha
+          : observation.headSha,
     });
     if (
       requestedChanges &&
@@ -1308,29 +1372,39 @@ export async function runTaskSessionFeedbackCycle(
       coverage: quality.coverage,
       review: finalReview.review,
     };
-    const persistVerification = (verification: FeedbackVerificationResult): void => {
+    const originalRequests = new Map(
+      actionableFeedback.map((entry) => [`${entry.kind}:${entry.id}`, entry]),
+    );
+    const requestStillMatches = (entry: FeedbackLedgerEntry) => {
+      const baseline = originalRequests.get(`${entry.kind}:${entry.id}`);
+      return (
+        baseline &&
+        entry.isCurrent !== false &&
+        entry.body === baseline.body &&
+        entry.sourceRevision === baseline.sourceRevision &&
+        entry.requestRevision === baseline.requestRevision
+      );
+    };
+    const bindVerification = (quality: VerifiedPublicationDecisionInput) =>
+      feedbackVerificationBinding({
+        entries: actionableFeedback,
+        parentHead: observation.headSha,
+        quality,
+        scope: verifiedFeedbackScopeLines(project.id, card.id),
+      });
+    const persistVerification = (
+      verification: FeedbackVerificationResult,
+      quality: VerifiedPublicationDecisionInput,
+      previous?: FeedbackVerificationResult,
+      observed?: FeedbackVerificationResult,
+    ): void => {
       const currentLedger = ledgerStore.read(card.id);
       if (currentLedger === null)
         throw new Error("Feedback ledger disappeared during disposition verification");
       const byId = new Map(verification.dispositions.map((item) => [item.feedbackId, item]));
-      const entries = currentLedger.entries.map((entry) => {
-        const disposition = byId.get(`${entry.kind}:${entry.id}`);
-        if (disposition === undefined) return entry;
-        return disposition.status === "verified-fixed"
-          ? {
-              ...entry,
-              status: "verified" as const,
-              verificationEvidence: disposition.evidence,
-              resolution: disposition.status,
-              unresolvedReason: undefined,
-            }
-          : {
-              ...entry,
-              status: "escalated" as const,
-              unresolvedReason: disposition.reason,
-              resolution: disposition.status,
-            };
-      });
+      const entries = currentLedger.entries.map((entry) =>
+        requestStillMatches(entry) ? applyFeedbackDispositions(entry, byId) : entry,
+      );
       ledgerStore.compareAndSwap(card.id, currentLedger.revision, {
         ...currentLedger,
         revision: currentLedger.revision + 1,
@@ -1338,6 +1412,16 @@ export async function runTaskSessionFeedbackCycle(
           Math.max(Date.now(), Date.parse(currentLedger.updatedAt) + 1),
         ).toISOString(),
         entries,
+      });
+      const current = taskStore.read(card.id);
+      if (current === null) throw new Error("Feedback verification lost its owned checkpoint");
+      const artifact = taskStore.writePrimaryResultArtifact(`${operationId}:verification`, {
+        verification,
+        previous,
+        observed,
+      });
+      updateRecord(taskStore, current, {
+        feedbackVerificationCheckpoint: { operationId, ...bindVerification(quality), artifact },
       });
     };
     let verification: FeedbackVerificationResult | undefined;
@@ -1350,6 +1434,7 @@ export async function runTaskSessionFeedbackCycle(
         card,
         expectedBranch: record.expectedBranch!,
         expectedHeadSha: observation.headSha,
+        feedbackParentSha: observation.headSha,
         worktreePath,
         ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
         actionableFeedback,
@@ -1358,7 +1443,7 @@ export async function runTaskSessionFeedbackCycle(
         openCode,
         runOptions: reviewRunOptions(project, signal),
       });
-      persistVerification(verification);
+      persistVerification(verification, qualityEvidence);
     }
     if (!decideHumanReviewPublication(qualityEvidence, undefined).allowed) {
       throw new Error("Feedback publication evidence does not match the current source");
@@ -1464,6 +1549,8 @@ export async function runTaskSessionFeedbackCycle(
             preparedEvidence.review === null ? "Unavailable" : material ? "Failed" : "Passed",
           reviewDisclosure: material ? preparedEvidence.review : null,
           qualityNeedsDraft: !decideValidatedHumanReviewPublication(preparedEvidence).allowed,
+          unresolvedFeedback:
+            ledgerStore.read(card.id)?.entries.some(isOutstandingFeedback) ?? false,
         };
       },
       verifyPreparedContent: async () => {
@@ -1565,45 +1652,71 @@ export async function runTaskSessionFeedbackCycle(
         if (!decideHumanReviewPublication(latestQuality, undefined).allowed)
           throw new Error("Prepared feedback publication source evidence changed");
         const preparedHeadSha = await git.getHeadSha(worktreePath);
-        const latestVerification = await runAdvisoryTaskSessionFeedbackVerification({
-          project,
-          card,
-          expectedBranch: record.expectedBranch!,
-          expectedHeadSha: preparedHeadSha,
-          worktreePath,
-          ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
-          actionableFeedback,
-          qualityEvidence: latestQuality,
-          git,
-          openCode,
-          runOptions: reviewRunOptions(project, signal),
-        });
-        verification = latestVerification;
-        persistVerification(latestVerification);
+        const retained = taskStore.read(card.id)?.feedbackVerificationCheckpoint;
+        const binding = bindVerification(latestQuality);
+        let retainedVerification: FeedbackVerificationResult | undefined;
+        if (retained?.operationId === operationId && retained.request === binding.request) {
+          try {
+            const saved = taskStore.readPrimaryResultArtifact(retained.artifact.reference) as {
+              verification?: unknown;
+            };
+            const candidate = saved.verification as FeedbackVerificationResult | undefined;
+            if (
+              candidate &&
+              (candidate.headSha === observation.headSha || candidate.headSha === preparedHeadSha)
+            )
+              retainedVerification = parseFeedbackVerificationResult(candidate, {
+                projectId: project.id,
+                cardId: card.id,
+                headSha: candidate.headSha,
+                contentIdentity: latestIdentity,
+                actionableFeedbackIds: feedbackVerificationInputs(actionableFeedback).map(
+                  ({ feedbackId }) => feedbackId,
+                ),
+              });
+          } catch {
+            // A missing or invalid memo cannot stand in for current verification.
+          }
+        }
+        const sameEvidence =
+          retainedVerification !== undefined &&
+          retained?.evidence === binding.evidence &&
+          (preparedHeadSha === observation.headSha ||
+            (await git.isAncestor(worktreePath, observation.headSha, preparedHeadSha)));
+        const latestVerification = sameEvidence
+          ? { ...retainedVerification!, headSha: preparedHeadSha }
+          : await runAdvisoryTaskSessionFeedbackVerification({
+              project,
+              card,
+              expectedBranch: record.expectedBranch!,
+              expectedHeadSha: preparedHeadSha,
+              feedbackParentSha: observation.headSha,
+              worktreePath,
+              ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
+              actionableFeedback,
+              qualityEvidence: latestQuality,
+              git,
+              openCode,
+              runOptions: reviewRunOptions(project, signal),
+            });
+        verification =
+          !sameEvidence && retainedVerification
+            ? reconcileFeedbackVerification(retainedVerification, latestVerification)
+            : latestVerification;
+        persistVerification(
+          verification,
+          latestQuality,
+          sameEvidence ? undefined : retainedVerification,
+          !sameEvidence && retainedVerification ? latestVerification : undefined,
+        );
         const afterVerification = taskStore.read(card.id);
         if (afterVerification === null)
           throw new Error("Task record disappeared while storing prepared publication evidence");
         updateRecord(taskStore, afterVerification, {
           publicationQuality: {
             contentIdentity: latestIdentity,
-            validation: {
-              command: validation.command,
-              startedAt: validation.startedAt,
-              completedAt: validation.completedAt,
-              exitCode: validation.exitCode,
-              status: validation.status,
-              diagnostic: validation.diagnostic,
-              contentIdentity: validation.contentIdentity,
-            },
-            coverageEvidence: {
-              command: coverage.command,
-              startedAt: coverage.startedAt,
-              completedAt: coverage.completedAt,
-              exitCode: coverage.exitCode,
-              status: coverage.status,
-              diagnostic: coverage.diagnostic,
-              contentIdentity: coverage.contentIdentity,
-            },
+            validation: storedEvidence(validation),
+            coverageEvidence: storedEvidence(coverage),
             review: review.review,
           },
         });
@@ -1632,7 +1745,9 @@ export async function runTaskSessionFeedbackCycle(
     if (latestLedger === null) throw new Error("Feedback ledger disappeared after publication");
     if (verification === undefined)
       throw new Error("Feedback publication did not verify its prepared head");
-    const attemptedKeys = new Set(verification.dispositions.map((item) => item.feedbackId));
+    const attemptedKeys = new Set(
+      verification.dispositions.map((item) => item.feedbackId.split("/ask:", 1)[0]),
+    );
     ledgerStore.compareAndSwap(card.id, latestLedger.revision, {
       ...latestLedger,
       revision: latestLedger.revision + 1,
@@ -1640,7 +1755,7 @@ export async function runTaskSessionFeedbackCycle(
         Math.max(Date.now(), Date.parse(latestLedger.updatedAt) + 1),
       ).toISOString(),
       entries: latestLedger.entries.map((item) =>
-        attemptedKeys.has(`${item.kind}:${item.id}`)
+        attemptedKeys.has(`${item.kind}:${item.id}`) && requestStillMatches(item)
           ? {
               ...item,
               remediationCommitSha: publishedHead,

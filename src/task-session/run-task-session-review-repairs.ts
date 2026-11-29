@@ -13,7 +13,10 @@ import { TaskExecutionStore } from "./task-execution-store.js";
 import { findPrimaryRecoveryError } from "./persist-primary-operation-recovery.js";
 import { extractOpenCodeTextOutput } from "../opencode/opencode-client.js";
 import { REVIEW_REPAIR_FINISHED_EARLY_MARKER } from "../opencode/build-task-session-review-repair-prompt.js";
-import { parsePrimaryReviewDispositionReport } from "./implementation-review-result.js";
+import {
+  implementationReviewResultSchema,
+  parsePrimaryReviewDispositionReport,
+} from "./implementation-review-result.js";
 import { TaskSessionReviewUnavailableError } from "./run-task-session-review.js";
 import { presentExternalDiagnostic } from "../security/bounded-diagnostic.js";
 
@@ -317,6 +320,24 @@ function assertOwner(
   }
 }
 
+export function stableReviewFindingId(
+  finding: ImplementationReviewResult["blockingFindings"][number],
+  cycleId: string,
+  scopeRevision?: number,
+): string {
+  const identity =
+    finding.basis === undefined
+      ? [cycleId, finding.kind, finding.summary, finding.location ?? null]
+      : [
+          scopeRevision ?? null,
+          finding.kind,
+          finding.basis.anchor,
+          finding.location?.filePath ?? null,
+          [...(finding.requirementIds ?? [])].sort(),
+        ];
+  return `finding-${createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 32)}`;
+}
+
 function updateFindingLedger(
   review: ImplementationReviewResult,
   contentIdentity: string,
@@ -375,11 +396,16 @@ function updateFindingLedger(
   });
   const normalizedFindings: ImplementationReviewResult["blockingFindings"] = [];
   for (const finding of review.blockingFindings) {
-    const fingerprint = createHash("sha256")
-      .update(JSON.stringify([cycleId, finding.kind, finding.summary, finding.location ?? null]))
-      .digest("hex");
-    const id = finding.id ?? `finding-${fingerprint.slice(0, 32)}`;
+    const id = finding.id ?? stableReviewFindingId(finding, cycleId, review.scopeRevision);
     const old = updated.find((candidate) => candidate.id === id);
+    if (normalizedFindings.some((candidate) => candidate.id === id))
+      throw new TaskSessionReviewRepairError(
+        "Independent review reused a material finding identity twice",
+      );
+    if (old !== undefined && finding.basis !== undefined && finding.id === undefined)
+      throw new TaskSessionReviewRepairError(
+        "Independent review must link equivalent material findings to the retained ID",
+      );
     if (finding.id !== undefined && old === undefined) {
       throw new TaskSessionReviewRepairError(
         `Review blocking finding references unknown prior finding: ${finding.id}`,
@@ -410,6 +436,7 @@ function updateFindingLedger(
       old.detail = finding.detail;
       old.location = finding.location;
       old.recommendation = finding.recommendation;
+      old.basis = finding.basis;
       old.requirementIds = finding.requirementIds;
       old.status = "unresolved";
       old.justification = undefined;
@@ -439,12 +466,104 @@ function updateFindingLedger(
   };
 }
 
+type PrerequisiteObservation = NonNullable<
+  NonNullable<TrackedFinding["primaryDisposition"]>["prerequisiteObservation"]
+>;
+
+function observedPrerequisite(
+  record: TaskExecutionRecord,
+  contentIdentity: string,
+): PrerequisiteObservation | undefined {
+  for (const check of ["validation", "coverage"] as const) {
+    const evidence =
+      check === "validation"
+        ? record.validationRepair?.evidence
+        : record.validationRepair?.coverageEvidence;
+    if (
+      evidence?.contentIdentity === contentIdentity &&
+      evidence.command.trim() &&
+      evidence.environmentIdentity &&
+      evidence.executionId &&
+      ((evidence.status === "passed" && evidence.exitCode === 0) ||
+        (evidence.status === "failed" && evidence.exitCode !== null && evidence.exitCode !== 0))
+    ) {
+      return {
+        check,
+        environmentIdentity: evidence.environmentIdentity,
+        executionId: evidence.executionId,
+        passed: evidence.status === "passed",
+      };
+    }
+  }
+  return undefined;
+}
+
+function prerequisiteIdentity(
+  finding: Pick<TrackedFinding, "basis">,
+  environment?: string,
+): string | undefined {
+  if (!finding.basis || !environment) return undefined;
+  const { anchor, evidence, prerequisite } = finding.basis;
+  return createHash("sha256")
+    .update(JSON.stringify([anchor, evidence, prerequisite ?? null, environment]))
+    .digest("hex");
+}
+
+export function routeReviewSourceWork(
+  review: ImplementationReviewResult,
+  findings: readonly TrackedFinding[],
+  environment?: string,
+  observed?: PrerequisiteObservation,
+) {
+  const actionable = review.blockingFindings.filter((finding) => {
+    if (finding.basis?.actionability === "blocked") return false;
+    const prior = findings.find((candidate) => candidate.id === finding.id)?.primaryDisposition;
+    if (!prior || (prior.status !== "blocked" && prior.status !== "verification-needed"))
+      return true;
+    if (prior.scopeRevision !== review.scopeRevision) return true;
+    const before = prior.prerequisiteObservation;
+    if (
+      before !== undefined &&
+      observed !== undefined &&
+      before.check === observed.check &&
+      before.executionId !== observed.executionId &&
+      (before.environmentIdentity !== observed.environmentIdentity ||
+        (!before.passed && observed.passed))
+    )
+      return true;
+    // The original combined digest is not enough on unchanged source: its
+    // different value could be caused only by reworded model evidence.
+    return (
+      prior.reviewedContentIdentity !== review.reviewedContentIdentity &&
+      (prior.prerequisiteIdentity === undefined ||
+        prior.prerequisiteIdentity !== prerequisiteIdentity(finding, environment))
+    );
+  });
+  const requirements = review.requirementAssessments.filter((assessment) => {
+    if (assessment.status !== "unsatisfied") return false;
+    const linked = review.blockingFindings.filter((finding) =>
+      finding.requirementIds?.includes(assessment.requirementId),
+    );
+    return linked.length === 0 || linked.some((finding) => actionable.includes(finding));
+  });
+  return {
+    actionable,
+    requirements,
+    reason:
+      review.verificationGaps?.some((gap) => gap.required) ||
+      review.requirementAssessments.some((assessment) => assessment.status === "unverified")
+        ? ("verification-required" as const)
+        : ("blocked-prerequisite" as const),
+  };
+}
+
 async function completePrimaryRepair(
   options: RunTaskSessionReviewRepairsOptions,
   review: ImplementationReviewResult,
   operationId: string,
   outcome: ReviewRepairOutcome,
   afterIdentity: string,
+  prerequisiteObservation?: PrerequisiteObservation,
 ): Promise<{
   record: TaskExecutionRecord;
   noChange: boolean;
@@ -501,13 +620,26 @@ async function completePrimaryRepair(
           (item) => item.findingId === finding.id,
         );
         return disposition === undefined
-          ? { ...finding, primaryDisposition: undefined }
+          ? finding
           : {
               ...finding,
               primaryDisposition: {
                 reviewedContentIdentity: review.reviewedContentIdentity,
+                scopeRevision: review.scopeRevision,
+                prerequisiteIdentity: prerequisiteIdentity(
+                  finding,
+                  prerequisiteObservation?.environmentIdentity ??
+                    latest.validationRepair?.evidence?.environmentIdentity,
+                ),
+                ...(prerequisiteObservation !== undefined &&
+                (disposition.status === "blocked" || disposition.status === "verification-needed")
+                  ? { prerequisiteObservation }
+                  : {}),
                 status: disposition.status,
                 rationale: disposition.rationale,
+                remainingWork: disposition.remainingWork,
+                prerequisite: disposition.prerequisite,
+                evidence: disposition.evidence,
               },
             };
       }),
@@ -524,6 +656,7 @@ async function completePrimaryRepair(
           outcome.dispositions?.requirementDispositions.map((disposition) => ({
             ...disposition,
             reviewedContentIdentity: review.reviewedContentIdentity,
+            scopeRevision: review.scopeRevision,
           })) ?? [],
         ),
     },
@@ -546,6 +679,88 @@ export async function runTaskSessionReviewWithRepairs(
     throw new TaskSessionReviewRepairError("Invalid configured review repair limit");
   let record = options.store.read(options.cardId);
   assertOwner(record, options);
+
+  async function settleNoChange(
+    current: TaskExecutionRecord,
+    review: ImplementationReviewResult,
+  ): Promise<TaskSessionReviewRepairResult> {
+    const state = current.reviewRepair!;
+    const identity = review.reviewedContentIdentity;
+    const disputes = [
+      ...(state.findings ?? []).flatMap((finding) =>
+        finding.primaryDisposition ? [finding.primaryDisposition] : [],
+      ),
+      ...(state.requirementDispositions ?? []),
+    ].filter(
+      (item) =>
+        item.status === "disputed" &&
+        item.reviewedContentIdentity === identity &&
+        item.scopeRevision === review.scopeRevision &&
+        (item.evidence?.length ?? 0) > 0,
+    );
+    if (
+      state.stopReason === "no-change" &&
+      state.disputeAssessment === undefined &&
+      disputes.length > 0
+    ) {
+      // Reserve once for the entire correction episode before independent dispatch.
+      updateRecord(options.store, current, {
+        reviewRepair: {
+          ...state,
+          disputeAssessment: { reviewedContentIdentity: identity, status: "reserved" },
+        },
+      });
+      try {
+        const round = await options.runReview(state.findings ?? []);
+        if (
+          round.contentIdentity !== identity ||
+          round.review.reviewedContentIdentity !== identity ||
+          round.review.scopeRevision !== review.scopeRevision ||
+          (await options.getCurrentContentIdentity()) !== identity
+        )
+          throw new TaskSessionReviewRepairError(
+            "Dispute assessment refers to different source or scope",
+          );
+        const accepted = updateFindingLedger(
+          round.review,
+          identity,
+          state.findings ?? [],
+          state.cycleId,
+        );
+        const latest = options.store.read(options.cardId);
+        assertOwner(latest, options);
+        review = accepted.review;
+        current = updateRecord(options.store, latest, {
+          reviewRepair: {
+            ...state,
+            status: review.verdict === "pass" ? "passed" : "exhausted",
+            stopReason: review.verdict === "pass" ? undefined : "no-change",
+            finalReview: review,
+            findings: accepted.findings,
+            disputeAssessment: { reviewedContentIdentity: identity, status: "completed" },
+          },
+        });
+      } catch (error) {
+        if (!(error instanceof TaskSessionReviewUnavailableError)) throw error;
+        if ((await options.getCurrentContentIdentity()) !== identity) throw error;
+        const latest = options.store.read(options.cardId);
+        assertOwner(latest, options);
+        current = updateRecord(options.store, latest, {
+          reviewRepair: {
+            ...state,
+            disputeAssessment: { reviewedContentIdentity: identity, status: "inconclusive" },
+          },
+        });
+      }
+    }
+    // A retained reservation after interruption cannot authorize another adjudication.
+    return {
+      review,
+      contentIdentity: identity,
+      attempts: current.retryCounters.review,
+      record: current,
+    };
+  }
   const cycleId =
     record.reviewRepair?.activePrimaryOperation !== undefined
       ? record.reviewRepair.cycleId
@@ -558,6 +773,9 @@ export async function runTaskSessionReviewWithRepairs(
         cycleId,
         status: "active",
         maxAttempts: options.maxAttempts,
+        ...(record.reviewFindingHistory === undefined
+          ? {}
+          : { findings: record.reviewFindingHistory.findings }),
       },
     });
   } else if (record.reviewRepair.maxAttempts === undefined) {
@@ -627,6 +845,7 @@ export async function runTaskSessionReviewWithRepairs(
         blockingFindingIds: boundedIds(previous.blockingFindings.map(({ id }) => id ?? "unknown")),
         ...qualityDiagnostic(record),
       });
+      if (record.reviewRepair.stopReason === "no-change") return settleNoChange(record, previous);
       return {
         review: previous,
         contentIdentity,
@@ -711,7 +930,11 @@ export async function runTaskSessionReviewWithRepairs(
         throw new TaskSessionReviewRepairError(
           "Persisted review repair evidence is invalid; preserving the reservation",
         );
-      const retainedReview = stored.review as ImplementationReviewResult;
+      const workReview = stored.review as ImplementationReviewResult;
+      const retainedReview =
+        "originalReview" in stored
+          ? implementationReviewResultSchema.parse(stored.originalReview)
+          : workReview;
       updateRecord(options.store, record, {
         reviewRepair: {
           ...record.reviewRepair!,
@@ -722,7 +945,7 @@ export async function runTaskSessionReviewWithRepairs(
       let afterRepairIdentity: string;
       try {
         outcome = normalizeRepairOutcome(
-          await options.repair(retainedReview, active.pass, active.operationId, stored.prompt),
+          await options.repair(workReview, active.pass, active.operationId, stored.prompt),
         );
         afterRepairIdentity = await options.getCurrentContentIdentity();
       } catch (error) {
@@ -737,6 +960,7 @@ export async function runTaskSessionReviewWithRepairs(
         active.operationId,
         outcome,
         afterRepairIdentity,
+        active.prerequisiteObservation,
       );
       record = completed.record;
       logReviewDiagnostic(options, "remediation-completed", {
@@ -754,12 +978,7 @@ export async function runTaskSessionReviewWithRepairs(
             retainedReview.blockingFindings.map(({ id }) => id ?? "unknown"),
           ),
         });
-        return {
-          review: retainedReview,
-          contentIdentity: completed.contentIdentity,
-          attempts: record.retryCounters.review,
-          record,
-        };
+        return settleNoChange(record, retainedReview);
       }
       continue;
     }
@@ -807,6 +1026,18 @@ export async function runTaskSessionReviewWithRepairs(
     const trackedRound = { ...round, review: ledger.review };
     record = options.store.read(options.cardId);
     assertOwner(record, options);
+    if (
+      round.review.scopeRevision !== undefined &&
+      (record.reviewFindingHistory ||
+        ledger.findings.some((finding) => finding.basis !== undefined))
+    ) {
+      record = updateRecord(options.store, record, {
+        reviewFindingHistory: {
+          scopeRevision: round.review.scopeRevision,
+          findings: ledger.findings.filter((finding) => finding.basis !== undefined),
+        },
+      });
+    }
 
     const assessments = ledger.review.previousFindingAssessments ?? [];
     const previousIds = new Set((record.reviewRepair?.findings ?? []).map(({ id }) => id));
@@ -877,14 +1108,42 @@ export async function runTaskSessionReviewWithRepairs(
       return { ...trackedRound, attempts, record };
     }
 
+    const prerequisiteObservation = observedPrerequisite(record, round.contentIdentity);
+    const sourceWork = routeReviewSourceWork(
+      ledger.review,
+      ledger.findings,
+      record.validationRepair?.evidence?.environmentIdentity,
+      prerequisiteObservation,
+    );
+    if (sourceWork.actionable.length === 0 && sourceWork.requirements.length === 0) {
+      record = updateRecord(options.store, record, {
+        reviewRepair: {
+          ...record.reviewRepair!,
+          status: "exhausted",
+          stopReason: sourceWork.reason,
+          finalReview: ledger.review,
+          findings: ledger.findings,
+        },
+      });
+      return { ...trackedRound, attempts, record };
+    }
+    const workReview: ImplementationReviewResult = {
+      ...ledger.review,
+      blockingFindings: sourceWork.actionable,
+      requirementAssessments: ledger.review.requirementAssessments.filter(
+        (assessment) =>
+          assessment.status === "satisfied" || sourceWork.requirements.includes(assessment),
+      ),
+    };
     const repairAttempt = attempts + 1;
     const operationId = `${options.operationKey}:review:${cycleId}:pass:${repairAttempt}`;
     const prompt =
-      (await options.buildRepairPrompt?.(ledger.review, repairAttempt)) ??
-      JSON.stringify({ review: ledger.review, attempt: repairAttempt });
+      (await options.buildRepairPrompt?.(workReview, repairAttempt)) ??
+      JSON.stringify({ review: workReview, attempt: repairAttempt });
     const promptArtifact = options.store.writePrimaryResultArtifact(`${operationId}:prompt`, {
       prompt,
-      review: ledger.review,
+      review: workReview,
+      originalReview: ledger.review,
     });
     updateRecord(options.store, record, {
       retryCounters: { ...record.retryCounters, review: repairAttempt },
@@ -902,6 +1161,7 @@ export async function runTaskSessionReviewWithRepairs(
           operationId,
           pass: repairAttempt,
           promptArtifact,
+          ...(prerequisiteObservation === undefined ? {} : { prerequisiteObservation }),
         },
       },
     });
@@ -919,7 +1179,7 @@ export async function runTaskSessionReviewWithRepairs(
     let afterRepairIdentity: string;
     try {
       outcome = normalizeRepairOutcome(
-        await options.repair(ledger.review, repairAttempt, operationId, prompt),
+        await options.repair(workReview, repairAttempt, operationId, prompt),
       );
       failureCategory = "source-identity-check";
       afterRepairIdentity = await options.getCurrentContentIdentity();
@@ -930,6 +1190,7 @@ export async function runTaskSessionReviewWithRepairs(
         operationId,
         outcome,
         afterRepairIdentity,
+        prerequisiteObservation,
       );
       record = completed.record;
       logReviewDiagnostic(options, "remediation-completed", {
@@ -949,12 +1210,7 @@ export async function runTaskSessionReviewWithRepairs(
             ledger.review.blockingFindings.map(({ id }) => id ?? "unknown"),
           ),
         });
-        return {
-          review: ledger.review,
-          contentIdentity: afterRepairIdentity,
-          attempts: record.retryCounters.review,
-          record,
-        };
+        return settleNoChange(record, ledger.review);
       }
     } catch (error) {
       const primaryRecoveryError = findPrimaryRecoveryError(error);

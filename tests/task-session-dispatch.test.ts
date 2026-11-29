@@ -359,6 +359,10 @@ describe("task-session production dispatch", () => {
       const git = {
         getCurrentBranch: vi.fn(async () => `agent/${card.id}`),
         getHeadSha: vi.fn(async () => publishedHeadSha),
+        isAncestor: vi.fn(
+          async (_cwd: string, parent: string, head: string) =>
+            parent === headSha && head === publishedHeadSha,
+        ),
         getRefSha: vi.fn(async (_cwd: string, ref: string) =>
           ref.includes("agent/") ? publishedHeadSha : "b".repeat(40),
         ),
@@ -1190,6 +1194,11 @@ describe("task-session production dispatch", () => {
       ),
       getCurrentBranch: vi.fn(async () => branch),
       getHeadSha: vi.fn(async () => headSha),
+      isAncestor: vi.fn(
+        async (_cwd: string, parent: string, head: string) =>
+          commitHeads.indexOf(parent) >= 0 &&
+          commitHeads.indexOf(parent) < commitHeads.indexOf(head),
+      ),
       getRebaseState: vi.fn(async () => null),
       getConflictedPaths: vi.fn(async () => []),
       getHeadTrackedFiles: vi.fn(async () => trackedFiles),

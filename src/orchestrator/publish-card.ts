@@ -2,7 +2,8 @@ import type { ProjectConfig } from "../config/config.js";
 import type { GitClient } from "../git/git-client.js";
 import type { GitHubClient } from "../github/github-client.js";
 import type { ImplementationReviewResult } from "../task-session/implementation-review-result.js";
-import { reviewConcernsDismissedAsNonMaterialLabel } from "../task-session/implementation-review-result.js";
+import { assessPrReadiness, draftReasonFacts } from "../task-session/pr-readiness.js";
+import type { VerifiedPublicationDecisionInput } from "../task-session/verified-publication-decision.js";
 import { enrichPullRequestDescription } from "../github/enrich-pull-request-description.js";
 import { logger } from "../logging/logger.js";
 import { getSessionLogPath } from "../logging/session-log.js";
@@ -81,6 +82,8 @@ export interface PreparedReviewPublication {
   /** Current-source material concerns to disclose and use for draft selection. */
   reviewDisclosure: ImplementationReviewResult | null;
   qualityNeedsDraft?: boolean;
+  unresolvedFeedback?: boolean;
+  quality?: VerifiedPublicationDecisionInput;
 }
 
 /** Presentation is finalized before the durable payload is hashed. Recovery
@@ -483,6 +486,7 @@ export async function publishCard({
   let publicationReviewResult = reviewResult;
   let publicationReviewDisclosure = exhaustedReview ?? null;
   let publicationQualityNeedsDraft = qualityNeedsDraft;
+  let outstandingFeedback = false;
   if (
     expectedExistingPullRequestUrl === undefined &&
     ProjectRunAuthority.isProjectLeaseScoped(project.id) &&
@@ -526,7 +530,7 @@ export async function publishCard({
         authorityForExistingPr,
       ).read(card.id)?.pullRequest
     : undefined;
-  const verifyExisting = async (expectedHeadSha?: string) => {
+  const verifyExisting = async (expectedHeadSha?: string, previousHeadForReadback?: string) => {
     if (expectedExistingPullRequestUrl)
       await verifyExistingPrOpen({
         project,
@@ -535,6 +539,8 @@ export async function publishCard({
         branch,
         pullRequestUrl: expectedExistingPullRequestUrl,
         ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
+        ...(previousHeadForReadback === undefined ? {} : { previousHeadForReadback }),
+        ...(signal === undefined ? {} : { signal }),
       });
   };
 
@@ -608,7 +614,15 @@ export async function publishCard({
       publicationReviewDisclosure = preparedReview.reviewDisclosure;
       if (preparedReview.qualityNeedsDraft !== undefined)
         publicationQualityNeedsDraft = preparedReview.qualityNeedsDraft;
+      outstandingFeedback = preparedReview.unresolvedFeedback ?? false;
     }
+    const readiness = assessPrReadiness({
+      qualityNeedsDraft: publicationQualityNeedsDraft,
+      quality: preparedReview?.quality,
+      review: publicationReviewDisclosure,
+      legacyReviewResult: publicationReviewResult,
+      unresolvedFeedback: outstandingFeedback,
+    });
 
     cardLog.event(`Publication commit is ${publishedCommitSha}`);
 
@@ -638,7 +652,10 @@ export async function publishCard({
     }
 
     if (opencode !== undefined) {
-      verifiedDescriptionFacts = verifiedDescriptionFactsOption?.() ?? [];
+      verifiedDescriptionFacts = [
+        ...(verifiedDescriptionFactsOption?.() ?? []),
+        ...draftReasonFacts(readiness.reasons),
+      ];
       finalPullRequestDescription = await generatePullRequestDescription({
         git,
         opencode,
@@ -717,7 +734,7 @@ export async function publishCard({
       cardLog.event("Branch pushed");
     }
 
-    await verifyExisting(retainedPr ? publishedCommitSha : undefined);
+    await verifyExisting(retainedPr ? publishedCommitSha : undefined, retainedPr?.headSha);
     cardLog.info("Checking for existing pull request...");
 
     if (signal?.aborted) {
@@ -743,12 +760,7 @@ export async function publishCard({
 
     if (pullRequest) {
       cardLog.event(`Existing pull request found: ${pullRequest.url}`);
-      if (
-        publicationReviewDisclosure !== null ||
-        publicationQualityNeedsDraft ||
-        (publicationReviewResult !== "Passed" &&
-          publicationReviewResult !== reviewConcernsDismissedAsNonMaterialLabel)
-      ) {
+      if (readiness.draft) {
         await github.ensurePullRequestDraft({
           cwd: worktreePath,
           repository: project.repository.github,
@@ -855,11 +867,7 @@ export async function publishCard({
         headBranch: branch,
         title: card.name,
         body,
-        draft:
-          publicationReviewDisclosure !== null ||
-          (publicationReviewResult !== "Passed" &&
-            publicationReviewResult !== reviewConcernsDismissedAsNonMaterialLabel) ||
-          publicationQualityNeedsDraft,
+        draft: readiness.draft,
         project,
       });
 

@@ -323,6 +323,12 @@ episode; continuing failure or a new SHA alone cannot.
 
 ## Feedback and replies
 
+When the correction push is verified but the PR read still shows the immediately preceding head, the
+worker performs one bounded readback. If interrupted, the current feedback round keeps ownership.
+Recovery verifies both GitHub and Git against the exact prepared commit and its own completed push
+receipt before continuing without a second push. An unrelated advance still requires its own
+reconciliation.
+
 If a feedback round stops after committing locally but before pushing, retain the original worktree,
 queue, Working card, and open PR. The worker can resume the same publication after it verifies the
 stopped writer, completed commit journal, exact reviewed source, and original PR and remote branch

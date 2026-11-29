@@ -229,3 +229,51 @@ console.log('payload completed');`,
   });
   expect(f.evidence()).toMatchObject({ status: "success", payloadSpawned: true });
 });
+
+it("reaps an adopted child while the configured command is still running", async () => {
+  const f = fixture("success");
+  const orphan = `const fs = require('node:fs');
+const adopted = setInterval(() => {
+  if (process.ppid !== 1) return;
+  clearInterval(adopted);
+  fs.writeFileSync(${JSON.stringify(f.sentinel)}, String(process.pid));
+  process.exit(0);
+}, 5);`;
+  const parent = `const {spawn} = require('node:child_process');
+spawn(process.execPath, ['-e', ${JSON.stringify(orphan)}], {detached: true, stdio: 'ignore'}).unref();`;
+  fs.writeFileSync(
+    path.join(f.bin, "fixture-command"),
+    `#!${process.execPath}
+const fs = require('node:fs');
+const {spawnSync} = require('node:child_process');
+if (spawnSync(process.execPath, ['-e', ${JSON.stringify(parent)}]).status !== 0) process.exit(2);
+const deadline = Date.now() + 3000;
+const poll = setInterval(() => {
+  if (fs.existsSync(${JSON.stringify(f.sentinel)})) {
+    const pid = fs.readFileSync(${JSON.stringify(f.sentinel)}, 'utf8');
+    if (!fs.existsSync('/proc/' + pid)) {
+      clearInterval(poll);
+      console.log('adopted child reaped');
+      return;
+    }
+  }
+  if (Date.now() >= deadline) {
+    console.error('The adopted child still occupies a PID or did not start');
+    process.exit(3);
+  }
+}, 10);`,
+    { mode: 0o700 },
+  );
+  const result = await new CommandRunner().run({
+    cwd: f.root,
+    command: "exec fixture-command",
+    captureOutput: true,
+    timeoutMilliseconds: 8000,
+  });
+  expect(fs.existsSync(f.sentinel), "The orphan did not report adoption by namespace PID 1").toBe(
+    true,
+  );
+  expect(result.exitCode, result.errorOutput).toBe(0);
+  expect(result.output).toBe("adopted child reaped\n");
+  expect(f.evidence()).toMatchObject({ status: "success", treeStopped: true });
+});

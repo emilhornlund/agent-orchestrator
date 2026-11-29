@@ -176,6 +176,9 @@ the final outcome.
   task.
 - The plan guides implementation but is not a mandatory approval gate. Repository safety
   instructions and task scope still apply; avoid unrelated modifications.
+- Preserve the original Trello task text with its attempt before the initial claim. Generated plans
+  are interpretations, not authoritative additions to the task. An older attempt without retained
+  original scope must not present a later card read as its original text.
 
 ## Primary delivery requirement
 
@@ -197,10 +200,34 @@ the final outcome.
 
 - The orchestrator runs configured validation commands itself, rather than relying on an agent's
   claim that they passed.
+- Independent review distinguishes exact observed quality commands, supporting tool reports, and
+  missing or stale evidence. A compound command result does not establish a separate invocation;
+  reuse requires verified source or relevant input scope and execution environment.
+- Independent review distinguishes established material defects, missing required verification, and
+  optional advice. It records concrete impact and evidence for material blockers. Being unable to
+  repair a material defect does not make it immaterial.
+- Retain complete primary dispositions for each requested correction, including partial, blocked,
+  disputed, and verification-needed outcomes. A writer's claim does not establish resolution.
+- Retain evidence-linked findings through later correction cycles. A moved line or renamed finding
+  does not alone create a new issue or reopen a resolved one.
+- An evidence-backed dispute may receive one independent read-only assessment per review correction
+  episode. Reserve it durably; restart does not authorize another assessment. Preserve unresolved or
+  uncertain findings without another unchanged source repair.
 - Validation failures and independent AI review findings have separate configurable
   improvement-attempt limits. These steps provide information to the agent, which decides what
   feedback to act on. Relevant checks may be rerun to report the latest results.
+- Assess the original task and applicable repository contracts independently of the plan. A proposed
+  design or verification method cannot itself make an otherwise correct solution fail.
+- Supply current cumulative task changes to independent review, including committed work. Where
+  verified ancestry permits, distinguish inherited target changes from the task's changes. Report
+  incomplete comparisons honestly. Provide a separate exact correction comparison when a verified
+  published parent or retained prior reviewed source is available.
 - Exhausting either limit must not prevent PR delivery.
+- Route evidence-only outcomes to trusted existing evidence or disclose unavailability. Missing
+  checks and unchanged blocked prerequisites do not by themselves dispatch source writers. A
+  verified change in prerequisite checks or execution environment can inform a later authorized
+  review on identical source without resetting its repair limit. Never run an arbitrary
+  reviewer-proposed command.
 - Create a normal pull request when configured checks have demonstrably passed and no known material
   unresolved quality or human-review issues remain. Otherwise publish a draft pull request and
   accurately disclose failures, skipped or uncertain checks, and material outstanding findings. AI
@@ -212,6 +239,8 @@ the final outcome.
   issues.
 - A draft PR may be marked ready for review when outstanding issues are addressed and its reported
   status is accurate; advisory review itself cannot veto delivery.
+- Record explicit current-source readiness reasons separately from safe PR delivery. A past review
+  cannot qualify a new source; pending CI alone does not downgrade a normal PR or promote a draft.
 - The orchestrator never automatically merges pull requests; merging or closing is a human decision.
   A project cannot start its next task while its PR remains open.
 
@@ -225,6 +254,17 @@ the final outcome.
   remediation.
 - The orchestrator collects all outstanding actionable feedback, including review summaries, inline
   comments, and general PR comments, retaining file and line context when available.
+- Distinct requests in one provider item retain their own fulfillment evidence and disposition. A
+  superseding vote does not by itself discard an outstanding request. Replies must summarize
+  partially fulfilled requests accurately in the original provider conversation.
+- Reuse independent feedback verification across commit only when the request, original parent,
+  candidate bytes, scope and relevant evidence still match. Conflicting results on the same evidence
+  are not silently overwritten or reported as fixed.
+- Preserve explicit human scope clarifications with the verified request revision. Supply the same
+  narrow scope context to later correction and verification stages; accepting partial work does not
+  establish that omitted requirements were implemented. Resolving a review thread or making it
+  outdated does not revoke its verified scope authorization. An explicit, applicable withdrawal or
+  replacement must identify the verified scope it supersedes.
 - It moves the card from `Human Review` to `Working`, addresses feedback on the existing task
   branch, and updates the same pull request rather than creating a replacement.
 - It offers validation and independent AI review as bounded, advisory follow-up steps. Failed,
@@ -295,10 +335,16 @@ the final outcome.
 
 ## Restart and crash recovery
 
+- A completed feedback push with a delayed PR read retains the original feedback operation.
+  Reconcile the exact trusted commit against the original open PR and Git remote before continuing;
+  no replay of a verified push and no treatment as an unrelated external advance.
 - After a crash, shutdown, or container restart, the orchestrator must automatically resume
   interrupted work from its last verified state whenever safe.
 - Preserve worktrees, code changes, AI sessions, task ownership, and workflow progress; never
   silently start over or duplicate commits, pull requests, Trello actions, or other side effects.
+- Preserve the verified original Git start and tree of a new implementation attempt. Review must
+  distinguish that baseline from the current comparison parent and any subsequently incorporated
+  target revision; unavailable original provenance must be disclosed.
 - If the previous state cannot be established safely, preserve evidence and notify the operator.
   Attempt bounded automatic reconciliation; when the active attempt is genuinely unrecoverable,
   record a failure outcome and reconcile its Trello transition before releasing project ownership.

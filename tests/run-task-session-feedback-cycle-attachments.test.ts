@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectConfig } from "../src/config/config.js";
+import type { PullRequestReview } from "../src/github/github-client.js";
+import type { ObservedTaskSessionReviewCard } from "../src/orchestrator/observe-task-session-review-cards.js";
 import * as publication from "../src/orchestrator/publish-task-session-card.js";
 import {
   feedbackOperationId,
@@ -11,6 +13,11 @@ import {
   runTaskSessionFeedbackCycle,
 } from "../src/orchestrator/run-task-session-feedback-cycle.js";
 import { FeedbackLedgerStore } from "../src/task-session/feedback-ledger-store.js";
+import {
+  applyFeedbackDispositions,
+  feedbackVerificationBinding,
+  feedbackVerificationInputs,
+} from "../src/task-session/feedback-verification.js";
 import { TaskExecutionStore } from "../src/task-session/task-execution-store.js";
 import { TaskMutationQueue } from "../src/task-session/task-mutation-queue.js";
 import { TaskPlanStore } from "../src/task-session/task-plan-store.js";
@@ -254,6 +261,207 @@ describe("Human Review attachment preparation", () => {
       { kind: "conversation-comment", id: "11", body, actionability: "actionable" },
     ]);
   });
+
+  it("keeps an exhausted single-request review outstanding after the same author adds unrelated work", async () => {
+    const f = fixture();
+    const { card, ledgerStore, mutationQueue, openCode } = f.common;
+    const classify = vi.spyOn(openCode, "run");
+    const first = {
+      id: 12,
+      author: "human",
+      body: "Restore the old default for empty input.",
+      submittedAt: "2026-10-24T09:00:00.000Z",
+      inlineComments: [],
+    };
+    const next = {
+      ...first,
+      id: 13,
+      body: "Document the timeout in the help output.",
+      submittedAt: "2026-10-24T10:00:00.000Z",
+    };
+    const observe = (reviews: PullRequestReview[]): ObservedTaskSessionReviewCard => ({
+      ...f.observation,
+      baseRelation: "current",
+      ciEvaluation: {
+        status: "passed",
+        expectedHeadSha: f.observation.headSha,
+        expectedCheckNames: [],
+      },
+      requestedChanges: {
+        url: f.observation.pullRequestUrl,
+        headSha: f.observation.headSha,
+        feedback: { reviews },
+      },
+    });
+    const refresh = (observation: ReturnType<typeof observe>) =>
+      refreshCurrentTaskFeedback({ ...f.common, cardId: card.id, observation });
+    await refresh(observe([first]));
+    const saved = ledgerStore.read(card.id)!;
+    const exhausted = {
+      ...saved.entries[0]!,
+      status: "escalated" as const,
+      unresolvedReason: "The first correction could not restore the default.",
+    };
+    expect(exhausted.requests).toBeUndefined();
+    ledgerStore.compareAndSwap(card.id, saved.revision, {
+      ...saved,
+      revision: saved.revision + 1,
+      entries: [exhausted],
+    });
+
+    const superseded = { ...first, body: null, supersededBody: first.body };
+    const observation = observe([superseded, next]);
+    await refresh(observation);
+    const entries = ledgerStore.read(card.id)!.entries;
+    expect(entries[0]).toMatchObject({
+      id: "12",
+      status: "escalated",
+      actionability: "actionable",
+      requestRevision: 1,
+    });
+    expect(entries[0]?.isCurrent).not.toBe(false);
+    expect(entries[0]?.unresolvedReason).toBe(exhausted.unresolvedReason);
+    expect(entries[1]).toMatchObject({ id: "13", status: "pending", actionability: "actionable" });
+    // An attempt saved by an older worker can already have retired the review.
+    ledgerStore.mergeIncoming(card.id, [entries[1]!], { replaceCurrent: true });
+    expect(ledgerStore.read(card.id)?.entries[0]?.isCurrent).toBe(false);
+    await refresh(observation);
+    expect(ledgerStore.read(card.id)?.entries[0]).toEqual(entries[0]);
+
+    // The actual feedback scheduler may reserve the new work only. Stop the
+    // fixture at the attachment boundary before any real writer runs.
+    const intercepted = new Error("Observed feedback dispatch boundary");
+    const newOnly = feedbackOperationId(f.observation.headSha, [entries[1]!]);
+    const prepareAttachmentContext = vi.fn(async () => {
+      throw intercepted;
+    });
+    await expect(
+      runTaskSessionFeedbackCycle({ ...f.common, observation, prepareAttachmentContext }),
+    ).rejects.toThrow(intercepted.message);
+    expect(mutationQueue.list().map(({ eventId }) => eventId)).toEqual([newOnly]);
+    expect(prepareAttachmentContext).toHaveBeenCalledOnce();
+    expect(classify).toHaveBeenCalledTimes(2);
+    expect(ledgerStore.read(card.id)?.entries[0]?.status).toBe("escalated");
+  });
+
+  it.each([true, false])(
+    "uses fresh proof for unchanged excerpts only when the edited review changes their meaning (%s)",
+    async (substantiveChange) => {
+      const f = fixture();
+      const { card, ledgerStore, openCode } = f.common;
+      const asks = ["Show the timeout.", "Describe when it is applied."];
+      const originalBody = `For the CLI:\n\n- ${asks[0]}\n- ${asks[1]}`;
+      const changedBody = substantiveChange
+        ? originalBody.replace("For the CLI", "For the API responses only")
+        : originalBody.replace("For the CLI:", "**For the CLI:**");
+      let editing = false;
+      vi.spyOn(openCode, "run").mockImplementation(async ({ prompt }) => {
+        const { version, assessments } = JSON.parse(actionableFeedbackResponse(prompt)) as {
+          version: 1;
+          assessments: Array<{ feedbackId: string; sourceRevision: string; actionability: string }>;
+        };
+        return {
+          exitCode: 0,
+          output: JSON.stringify({
+            version,
+            assessments: assessments.map((assessment) => ({
+              ...assessment,
+              substantiveChange: !editing || substantiveChange,
+              actionableQuotes: asks,
+            })),
+          }),
+          errorOutput: "",
+        };
+      });
+      const refresh = (body: string) =>
+        refreshCurrentTaskFeedback({
+          ...f.common,
+          cardId: card.id,
+          observation: {
+            ...f.observation,
+            baseRelation: "current",
+            ciEvaluation: {
+              status: "passed",
+              expectedHeadSha: f.observation.headSha,
+              expectedCheckNames: [],
+            },
+            requestedChanges: {
+              url: f.observation.pullRequestUrl,
+              headSha: f.observation.headSha,
+              feedback: {
+                reviews: [
+                  {
+                    id: 12,
+                    author: "human",
+                    body,
+                    submittedAt: "2026-10-24T09:00:00Z",
+                    inlineComments: [],
+                  },
+                ],
+              },
+            },
+          },
+        });
+      await refresh(originalBody);
+      const initial = ledgerStore.read(card.id)!;
+      const ids = feedbackVerificationInputs(initial.entries).map(({ feedbackId }) => feedbackId);
+      const verified = applyFeedbackDispositions(
+        initial.entries[0]!,
+        new Map(
+          ids.map((id) => [
+            id,
+            {
+              feedbackId: id,
+              status: "verified-fixed" as const,
+              evidence: ["docs/cli.md:14"],
+            },
+          ]),
+        ),
+      );
+      ledgerStore.compareAndSwap(card.id, initial.revision, {
+        ...initial,
+        revision: initial.revision + 1,
+        entries: [verified],
+      });
+      const binding = (entry: typeof verified) =>
+        feedbackVerificationBinding({
+          entries: [entry],
+          parentHead: f.observation.headSha,
+          quality: {
+            currentContentIdentity: `sha256:${"b".repeat(64)}`,
+            validation: null,
+            coverage: null,
+            review: null,
+          },
+          scope: [],
+        });
+
+      editing = true;
+      await refresh(changedBody);
+      const changed = ledgerStore.read(card.id)!;
+      const current = changed.entries[0]!;
+      expect(feedbackVerificationInputs([current]).map(({ feedbackId }) => feedbackId)).toEqual(
+        ids,
+      );
+      expect(binding(current).request).not.toBe(binding(verified).request);
+      expect(current.requestRevision).toBe(substantiveChange ? 2 : 1);
+      expect(current.status).toBe(substantiveChange ? "pending" : "verified");
+      expect(current.requests).toEqual(
+        substantiveChange
+          ? verified.requests?.map(({ id, quote }) => ({
+              id,
+              quote,
+              status: "pending",
+              evidence: [],
+            }))
+          : verified.requests,
+      );
+      if (substantiveChange) {
+        expect(current.verificationEvidence).toEqual([]);
+        expect(changed.history?.at(-1)).toEqual(verified);
+      }
+    },
+  );
 
   it("persists semantic discussion classification instead of parking a general PR comment for attention", async () => {
     const f = fixture();

@@ -83,6 +83,7 @@ import { redactSecrets, sanitizeControlledText } from "../security/redact-secret
 import { hasVerifiedWorkflowMove } from "./reconcile-workflow-mutations.js";
 import { buildTaskSessionReviewRepairPrompt } from "../opencode/build-task-session-review-repair-prompt.js";
 import {
+  implementationReviewResultSchema,
   parseCachedImplementationReviewResult,
   type ImplementationReviewResult,
 } from "../task-session/implementation-review-result.js";
@@ -161,6 +162,13 @@ import {
 } from "../task-session/verified-publication-decision.js";
 import { TaskExecutionStore } from "../task-session/task-execution-store.js";
 import { TaskPlanStore } from "../task-session/task-plan-store.js";
+import {
+  cardWithOriginalTaskScope,
+  readTaskScope,
+  retainOriginalTaskScope,
+  retainedReviewScope,
+  taskScopeCriterion,
+} from "../task-session/task-scope.js";
 import { TaskMutationQueue, type TaskMutationEvent } from "../task-session/task-mutation-queue.js";
 import {
   reconcileTaskSession,
@@ -870,6 +878,10 @@ function isLegacySuccessfulQualityEvidence(evidence: PersistedQualityEvidence): 
 
 function toPersistedQualityEvidence(result: TaskSessionValidationResult): PersistedQualityEvidence {
   return {
+    ...(result.executionId === undefined ? {} : { executionId: result.executionId }),
+    ...(result.environmentIdentity === undefined
+      ? {}
+      : { environmentIdentity: result.environmentIdentity }),
     command: result.command,
     startedAt: result.startedAt,
     completedAt: result.completedAt,
@@ -2264,8 +2276,19 @@ async function runTaskSessionWorkflowAttempt(
     pendingTerminalMutation?.kind === "external-pr-head"
       ? pendingTerminalMutation.cardId
       : observedExternalCardId;
+  const headReadbackRun = ProjectRunAuthority.current(project.id)?.store.read();
+  const pendingOwnFeedback =
+    headReadbackRun && canonicalTask
+      ? getCommittedFeedbackPublicationCandidate(headReadbackRun, canonicalTask)
+      : null;
+  const keepOwningFeedback =
+    pendingOwnFeedback !== null &&
+    pendingTerminalMutation?.kind === "feedback" &&
+    pendingTerminalMutation.eventId === pendingOwnFeedback.feedback.operationId &&
+    pendingTerminalMutation.status === "failed";
   if (
     externalCardId &&
+    !keepOwningFeedback &&
     !observations.some((item) => item.state === "MERGED" || item.state === "CLOSED")
   ) {
     const card = humanReviewCards.find((item) => item.id === externalCardId);
@@ -3696,6 +3719,7 @@ async function runTaskSessionWorkflowAttempt(
     }
     if (committed) {
       const card = executionRecoveryCard;
+      mutationBlockStore.resolve(`external-pr-head:${card.id}`);
       taskStore.compareAndSwap(card.id, recoveryRecord.revision, {
         ...recoveryRecord,
         phase: "publication",
@@ -3725,6 +3749,7 @@ async function runTaskSessionWorkflowAttempt(
         signal,
         worktreePath: committed.resources.path,
         recoveredCommitSha: committed.commitSha,
+        recoveredAlreadyPublished: committed.alreadyPublished,
         observation: {
           state: "OPEN",
           cardId: card.id,
@@ -3847,6 +3872,18 @@ async function runTaskSessionWorkflowAttempt(
       const card = latestHumanReviewCards.find((candidate) => candidate.id === observation.cardId);
       const storedPlan = planStore.read(observation.cardId);
       if (task === null || card === undefined) continue;
+      const scope = readTaskScope(project.id, card.id);
+      const requirements =
+        scope === null
+          ? (storedPlan?.plan.requirements ?? [
+              {
+                id: "TASK",
+                text: `${card.name}\n${card.desc}`,
+                verification:
+                  "Inspect the actual task implementation and available quality evidence",
+              },
+            ])
+          : [taskScopeCriterion(scope)];
       if (storedPlan === null) {
         const diagnosticKey = `${project.id}:${observation.cardId}:${observation.headSha}`;
         if (!reportedMissingMaintenancePlans.has(diagnosticKey)) {
@@ -3882,13 +3919,12 @@ async function runTaskSessionWorkflowAttempt(
         eligible: observation.baseRelation === "behind" || observation.baseRelation === "diverged",
         hasRequestedChanges: pendingHuman,
         hasUnresolvedFeedback: pendingHuman,
-        requirementIds: (storedPlan?.plan.requirements ?? [{ id: "TASK" }]).map(
-          (requirement) => requirement.id,
-        ),
+        requirementIds: requirements.map((requirement) => requirement.id),
         review: async ({
           contentIdentity,
           preparedHead,
           baseHead,
+          previousHead,
           requirementIds,
           validation,
           coverage,
@@ -3897,16 +3933,13 @@ async function runTaskSessionWorkflowAttempt(
           runPrMaintenanceReview({
             openCode,
             project,
-            card,
+            card: cardWithOriginalTaskScope(card, scope),
             worktreePath: taskResources(project, card.id).path,
-            approvedRequirements: storedPlan?.plan.requirements ?? [
-              {
-                id: "TASK",
-                text: `${card.name}\n${card.desc}`,
-                verification:
-                  "Inspect the actual task implementation and available quality evidence",
-              },
-            ],
+            approvedRequirements: requirements,
+            ...(scope === null ? {} : { scopeRevision: scope.revision }),
+            comparisonGit: git,
+            incorporatedTarget: baseHead,
+            previousHead,
             changedFiles: await git.getChangedFiles(taskResources(project, card.id).path, baseHead),
             requirementIds,
             preparedHead,
@@ -5287,11 +5320,16 @@ async function runTaskSessionWorkflowAttempt(
         "Could not verify Ready eligibility before implementation claim",
         signal,
       );
-      if (!stillReady.some((candidate) => candidate.id === card.id)) {
+      const readyCard = stillReady.find((candidate) => candidate.id === card.id);
+      if (readyCard === undefined) {
         queue.retireOrphanedReadyEvent(mutation.eventId);
         mutationBlockStore.resolve(`orphan:${mutation.eventId}`);
         return;
       }
+      const authority = ProjectRunAuthority.current(project.id);
+      // Capture the observed original scope before the remote move can be
+      // accepted. Claim readback resumes with the same attempt projection.
+      if (authority !== undefined) retainOriginalTaskScope(authority, readyCard);
       const claimedCard = await trello.moveCard(card.id, project.trello.workingListId);
       cardLog.event("Card claimed; transition to Working succeeded");
       activeCard = claimedCard ?? card;
@@ -6575,7 +6613,12 @@ async function runTaskSessionWorkflowAttempt(
         return parseCachedImplementationReviewResult(value, {
           projectId: project.id,
           cardId: activeCard.id,
-          requirementIds: reviewRequirementIds,
+          ...retainedReviewScope(
+            implementationReviewResultSchema.parse(value),
+            project.id,
+            activeCard.id,
+            reviewRequirementIds,
+          ),
           contentIdentity: identity,
           previousFindingIds,
           ...(originalPreviousFindings === undefined
@@ -7100,8 +7143,12 @@ async function runTaskSessionWorkflowAttempt(
         return parseCachedImplementationReviewResult(value, {
           projectId: project.id,
           cardId: activeCard.id,
-          requirementIds:
+          ...retainedReviewScope(
+            implementationReviewResultSchema.parse(value),
+            project.id,
+            activeCard.id,
             planStore.read(activeCard.id)?.plan.requirements.map(({ id }) => id) ?? [],
+          ),
           contentIdentity: freshIdentity,
           previousFindingIds,
           ...(originalPreviousFindings === undefined

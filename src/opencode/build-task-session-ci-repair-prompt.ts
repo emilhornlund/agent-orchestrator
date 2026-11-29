@@ -2,6 +2,7 @@ import type { FailedCheckDiagnostic } from "../github/github-client.js";
 import type { TaskPlan } from "../task-session/task-plan.js";
 import type { TrelloCard } from "../trello/trello-client.js";
 import { taskSessionRepositoryGuidance } from "./task-session-prompt-guidance.js";
+import { correctionTaskCard, verifiedFeedbackScopeLines } from "./task-scope-prompt.js";
 import {
   buildCardAttachmentPromptLines,
   type CardAttachmentPromptContext,
@@ -30,11 +31,13 @@ export function buildTaskSessionCiRepairPrompt(input: {
   ) {
     throw new Error("CI repair requires diagnostics for the exact failed PR head");
   }
+  const card = correctionTaskCard(input.projectId, input.card);
   return [
     "Repair the required GitHub CI failures on the current PR head in the existing primary task session.",
-    `Task: ${JSON.stringify({ projectId: input.projectId, cardId: input.card.id, title: input.card.name })}`,
-    `Original task description: ${input.card.desc}`,
+    `Task: ${JSON.stringify({ projectId: input.projectId, cardId: card.id, title: card.name })}`,
+    `Original task description: ${card.desc}`,
     ...buildCardAttachmentPromptLines(input.attachmentContext),
+    ...verifiedFeedbackScopeLines(input.projectId, card.id),
     `Current PR head: ${input.headSha}`,
     `Bounded CI repair attempt ${input.attempt} of ${input.maxAttempts}.`,
     "Advisory task plan:",

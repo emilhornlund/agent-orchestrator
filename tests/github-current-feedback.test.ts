@@ -56,6 +56,12 @@ it("collects standalone inline discussion after approval without requiring curre
             line: 4,
             original_line: 3,
             diff_hunk: "@@ context",
+            created_at: "2026-10-01T12:01:00Z",
+            updated_at: "2026-10-02T12:02:00Z",
+            commit_id: "a".repeat(40),
+            original_commit_id: "b".repeat(40),
+            in_reply_to_id: 29,
+            author_association: "MEMBER",
           },
         ],
       ]),
@@ -118,6 +124,13 @@ it("collects standalone inline discussion after approval without requiring curre
           diffHunk: "@@ context",
           threadId: "thread",
           authorIsBot: false,
+          reviewId: 3,
+          parentCommentId: 29,
+          createdAt: "2026-10-01T12:01:00Z",
+          updatedAt: "2026-10-02T12:02:00Z",
+          commitSha: "a".repeat(40),
+          originalCommitSha: "b".repeat(40),
+          authorAssociation: "MEMBER",
         },
       ],
     },
@@ -149,44 +162,49 @@ it("retains Bot actor identity at the REST comment boundary", async () => {
   });
 });
 
-it("retains an earlier linked withdrawal as context after a new review decision", async () => {
-  const url = "https://github.com/owner/repo/pull/1";
-  const review = (id: number, body: string, state: string) => ({
-    id,
-    body,
-    state,
-    commit_id: "head",
-    submitted_at: `2026-10-0${id}T00:00:00Z`,
-    user: { login: "human", type: "User" },
-  });
-  const withdrawal = `I withdraw ${url}#pullrequestreview-1 in full.`;
-  const run = vi
-    .fn<RunGitHubCommand>()
-    .mockResolvedValueOnce(
-      JSON.stringify([{ number: 1, url, reviewDecision: "CHANGES_REQUESTED", headRefOid: "head" }]),
-    )
-    .mockResolvedValueOnce(
-      JSON.stringify([
-        [
-          review(1, "Earlier diagnostic request", "COMMENTED"),
-          review(2, withdrawal, "APPROVED"),
-          review(3, "Unrelated new correction", "CHANGES_REQUESTED"),
-        ],
-      ]),
-    )
-    .mockResolvedValueOnce("[[]]");
-  const feedback = await new GitHubClient(run).findChangesRequestedPullRequest(
-    {
-      cwd: "/repo",
-      repository: "owner/repo",
-      headBranch: "agent/card",
-      baseBranch: "main",
-    },
-    true,
-  );
-  expect(feedback?.feedback.reviews).toMatchObject([
-    { id: 1, body: "Earlier diagnostic request" },
-    { id: 2, body: withdrawal, supersessionOnly: true },
-    { id: 3, body: "Unrelated new correction" },
-  ]);
-});
+it.each(["pullrequestreview-1", "discussion_r30"])(
+  "retains linked withdrawal context (%s) after a new review decision",
+  async (anchor) => {
+    const url = "https://github.com/owner/repo/pull/1";
+    const review = (id: number, body: string, state: string) => ({
+      id,
+      body,
+      state,
+      commit_id: "head",
+      submitted_at: `2026-10-0${id}T00:00:00Z`,
+      user: { login: "human", type: "User" },
+    });
+    const withdrawal = `I withdraw ${url}#${anchor} in full.`;
+    const run = vi
+      .fn<RunGitHubCommand>()
+      .mockResolvedValueOnce(
+        JSON.stringify([
+          { number: 1, url, reviewDecision: "CHANGES_REQUESTED", headRefOid: "head" },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify([
+          [
+            review(1, "Earlier diagnostic request", "COMMENTED"),
+            review(2, withdrawal, "APPROVED"),
+            review(3, "Unrelated new correction", "CHANGES_REQUESTED"),
+          ],
+        ]),
+      )
+      .mockResolvedValueOnce("[[]]");
+    const feedback = await new GitHubClient(run).findChangesRequestedPullRequest(
+      {
+        cwd: "/repo",
+        repository: "owner/repo",
+        headBranch: "agent/card",
+        baseBranch: "main",
+      },
+      true,
+    );
+    expect(feedback?.feedback.reviews).toMatchObject([
+      { id: 1, body: "Earlier diagnostic request" },
+      { id: 2, body: withdrawal, supersessionOnly: true },
+      { id: 3, body: "Unrelated new correction" },
+    ]);
+  },
+);

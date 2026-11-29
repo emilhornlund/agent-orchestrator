@@ -125,6 +125,10 @@ function toValidationEvidence(
   result: TaskSessionValidationResult,
 ): NonNullable<TaskExecutionRecord["validationRepair"]>["evidence"] {
   return {
+    ...(result.executionId === undefined ? {} : { executionId: result.executionId }),
+    ...(result.environmentIdentity === undefined
+      ? {}
+      : { environmentIdentity: result.environmentIdentity }),
     command: result.command,
     startedAt: result.startedAt,
     completedAt: result.completedAt,

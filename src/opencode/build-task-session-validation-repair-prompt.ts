@@ -6,6 +6,7 @@ import type { TrelloCard } from "../trello/trello-client.js";
 import type { TaskPlan } from "../task-session/task-plan.js";
 import type { TaskSessionValidationResult } from "../task-session/run-task-session-validation.js";
 import { taskSessionRepositoryGuidance } from "./task-session-prompt-guidance.js";
+import { correctionTaskCard, verifiedFeedbackScopeLines } from "./task-scope-prompt.js";
 
 export interface TaskSessionValidationRepairPromptInput {
   projectId: string;
@@ -39,14 +40,16 @@ export function buildTaskSessionValidationRepairPrompt(
     );
   }
 
+  const card = correctionTaskCard(input.projectId, input.card);
   return [
     "Repair the failing local quality gate for this task using the existing primary task session.",
     "",
     `Task identity: ${JSON.stringify({ projectId: input.projectId, cardId: input.card.id })}`,
-    `Task title: ${JSON.stringify(input.card.name)}`,
+    `Task title: ${JSON.stringify(card.name)}`,
     "Original task description:",
-    input.card.desc.trim().length > 0 ? input.card.desc : "No additional description was provided.",
+    card.desc.trim().length > 0 ? card.desc : "No additional description was provided.",
     ...buildCardAttachmentPromptLines(input.attachmentContext),
+    ...verifiedFeedbackScopeLines(input.projectId, card.id),
     "Advisory plan:",
     input.approvedPlan === undefined
       ? "No usable plan was available. Use the original task and repository evidence to preserve scope."

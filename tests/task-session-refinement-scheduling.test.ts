@@ -272,6 +272,8 @@ describe("task-session refinement scheduling", () => {
     const git = {
       fetch: vi.fn(async () => undefined),
       branchExists: vi.fn(async () => false),
+      resolveCommitSha: vi.fn(async () => "a".repeat(40)),
+      getCommitTreeSha: vi.fn(async () => "b".repeat(40)),
       addWorktreeWithNewBranch: vi.fn(async (_repo: string, worktreePath: string) => {
         fs.mkdirSync(worktreePath, { recursive: true });
       }),

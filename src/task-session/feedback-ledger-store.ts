@@ -250,6 +250,9 @@ export class FeedbackLedgerStore {
           previous.originalLine !== incoming.originalLine ||
           previous.diffHunk !== incoming.diffHunk ||
           (previous.isOutdated !== true && incoming.isOutdated === true) ||
+          (previous.kind === "inline-comment" &&
+            previous.scopeEffect !== undefined &&
+            incoming.scopeEffect === undefined) ||
           (incoming.requestRevision ?? 0) > (previous.requestRevision ?? 0) ||
           previous.isCurrent === false)
       )

@@ -82,7 +82,9 @@ describe("buildTaskSessionReviewRepairPrompt", () => {
     expect(prompt).toContain(JSON.stringify(review, null, 2));
     expect(prompt).toContain("inspect the relevant implementation and existing tests");
     expect(prompt).toContain("Address every blocking finding");
-    expect(prompt).toContain('status":"addressed"|"dismissed"');
+    expect(prompt).toContain(
+      "Allowed statuses: addressed, partial, unresolved, blocked, disputed, verification-needed",
+    );
     expect(prompt).toContain("substantive explanation");
     expect(prompt).toContain("requirementDispositions");
     expect(prompt).toContain("per unsatisfied requirement ID");

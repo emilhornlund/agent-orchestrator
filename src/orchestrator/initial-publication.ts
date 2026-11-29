@@ -14,10 +14,12 @@ import type { GitHubClient, PullRequestState } from "../github/github-client.js"
 import type { TrelloClient } from "../trello/trello-client.js";
 import { sanitizeControlledText } from "../security/redact-secrets.js";
 import { ProjectRunAuthority } from "../task-session/project-run-authority.js";
+import { implementationReviewResultSchema } from "../task-session/implementation-review-result.js";
 import {
-  implementationReviewResultSchema,
-  reviewConcernsDismissedAsNonMaterialLabel,
-} from "../task-session/implementation-review-result.js";
+  assessPrReadiness,
+  draftReasonCodes,
+  draftReasonFacts,
+} from "../task-session/pr-readiness.js";
 import type { MutationEvent, MutationIntent } from "../task-session/durable-mutation.js";
 import { mutationProvenNotDelivered } from "../task-session/durable-mutation.js";
 import { ProcessExecutionError } from "../process/process-runtime.js";
@@ -69,6 +71,7 @@ const checkpointSchema = z.strictObject({
   cardDescription: z.string(),
   body: nonBlank,
   draft: z.boolean(),
+  draftReasons: z.array(z.enum(draftReasonCodes)).optional(),
   qualityNeedsDraft: z.boolean().optional(),
   reviewDisclosure: implementationReviewResultSchema.nullable().optional(),
   reviewResult: z.string(),
@@ -354,6 +357,12 @@ export function beginInitialPublication(
     )
   )
     throw new Error("Legacy uncertain publication must be preserved for reconciliation");
+  const readiness = assessPrReadiness({
+    qualityNeedsDraft: options.qualityNeedsDraft,
+    review: options.exhaustedReview,
+    legacyReviewResult: options.reviewResult,
+    contentIdentity: sourceIdentity,
+  });
   save(authority, {
     version: 1,
     cardId: card.id,
@@ -365,11 +374,8 @@ export function beginInitialPublication(
     cardDescription: sanitizeControlledText(card.desc),
     reviewResult: sanitizeControlledText(options.reviewResult),
     remediationResult: sanitizeControlledText(options.remediationResult),
-    draft:
-      options.exhaustedReview !== undefined ||
-      (options.reviewResult !== "Passed" &&
-        options.reviewResult !== reviewConcernsDismissedAsNonMaterialLabel) ||
-      options.qualityNeedsDraft === true,
+    draft: readiness.draft,
+    draftReasons: readiness.reasons,
     reviewDisclosure: options.exhaustedReview ?? null,
     ...(options.qualityNeedsDraft === undefined
       ? {}
@@ -389,7 +395,10 @@ export function beginInitialPublication(
     waitingReason: null,
     diagnostic: null,
     descriptionPending: true,
-    verifiedFacts: (options.verifiedDescriptionFacts?.() ?? []).map(sanitizeControlledText),
+    verifiedFacts: [
+      ...(options.verifiedDescriptionFacts?.() ?? []),
+      ...draftReasonFacts(readiness.reasons),
+    ].map(sanitizeControlledText),
     sourceIdentity,
   });
 }
