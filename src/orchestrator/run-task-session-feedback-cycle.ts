@@ -1529,6 +1529,8 @@ export async function runTaskSessionFeedbackCycle(
             preparedEvidence.review === null ? "Unavailable" : material ? "Failed" : "Passed",
           reviewDisclosure: material ? preparedEvidence.review : null,
           qualityNeedsDraft: !decideValidatedHumanReviewPublication(preparedEvidence).allowed,
+          unresolvedFeedback:
+            ledgerStore.read(card.id)?.entries.some(isOutstandingFeedback) ?? false,
         };
       },
       verifyPreparedContent: async () => {

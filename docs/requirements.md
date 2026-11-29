@@ -237,6 +237,8 @@ the final outcome.
   issues.
 - A draft PR may be marked ready for review when outstanding issues are addressed and its reported
   status is accurate; advisory review itself cannot veto delivery.
+- Record explicit current-source readiness reasons separately from safe PR delivery. A past review
+  cannot qualify a new source; pending CI alone does not downgrade a normal PR or promote a draft.
 - The orchestrator never automatically merges pull requests; merging or closing is a human decision.
   A project cannot start its next task while its PR remains open.
 

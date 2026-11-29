@@ -5,7 +5,7 @@ import type { TrelloCard } from "../trello/trello-client.js";
 import type { TaskExecutionRecord } from "../task-session/task-execution-record.js";
 import type { PrMaintenanceStore } from "../task-session/pr-maintenance-store.js";
 import { refreshPrAutomationOutcome } from "./refresh-pr-automation-outcome.js";
-import { decideValidatedHumanReviewPublication } from "../task-session/verified-publication-decision.js";
+import { assessPrReadiness, draftReasonFacts } from "../task-session/pr-readiness.js";
 import { restorePersistedTaskSessionQualityEvidence } from "../task-session/run-task-session-validation.js";
 import {
   recordedTaskQualityFacts,
@@ -53,28 +53,27 @@ export async function refreshTaskSessionCiOutcome(options: {
     retainedReview?.reviewedContentIdentity === quality?.contentIdentity
       ? retainedReview
       : undefined;
-  const review = implementationReviewResultSchema.safeParse(quality?.review ?? reusableReview);
-  const qualityUnresolved = maintenance
-    ? maintenance.qualityVerification?.status !== "passed"
-    : !quality ||
-      !decideValidatedHumanReviewPublication({
-        currentContentIdentity: quality.contentIdentity,
-        ...(project.repository.validationCommand === undefined
-          ? {}
-          : { validationCommand: project.repository.validationCommand }),
-        ...(project.repository.coverageCommand === undefined
-          ? {}
-          : { coverageCommand: project.repository.coverageCommand }),
-        validation: restorePersistedTaskSessionQualityEvidence(quality.validation),
-        coverage:
-          quality.coverageEvidence === undefined
-            ? null
-            : restorePersistedTaskSessionQualityEvidence(quality.coverageEvidence),
-        review: null,
-      }).allowed ||
-      !review.success ||
-      review.data.reviewedContentIdentity !== quality.contentIdentity ||
-      review.data.verdict === "fail";
+  const review = implementationReviewResultSchema.safeParse(
+    maintenance ? maintenance.qualityVerification?.review : (quality?.review ?? reusableReview),
+  );
+  const currentQuality =
+    !maintenance && quality
+      ? {
+          currentContentIdentity: quality.contentIdentity,
+          ...(project.repository.validationCommand === undefined
+            ? {}
+            : { validationCommand: project.repository.validationCommand }),
+          ...(project.repository.coverageCommand === undefined
+            ? {}
+            : { coverageCommand: project.repository.coverageCommand }),
+          validation: restorePersistedTaskSessionQualityEvidence(quality.validation),
+          coverage:
+            quality.coverageEvidence === undefined
+              ? null
+              : restorePersistedTaskSessionQualityEvidence(quality.coverageEvidence),
+          review: review.success ? review.data : null,
+        }
+      : undefined;
   const authority = ProjectRunAuthority.current(project.id);
   const feedback = authority
     ? new FeedbackLedgerStore(authority.store.storageRoot, project, authority).read(card.id)
@@ -83,12 +82,20 @@ export async function refreshTaskSessionCiOutcome(options: {
   const ciWaitExpired =
     record.ciObservationWindow?.headSha === record.pullRequest.headSha &&
     record.ciObservationWindow?.timedOut === true;
-  const requiresDraft =
-    qualityUnresolved ||
-    unresolvedHumanRequests ||
-    evaluation.status === "failed" ||
-    (evaluation.status === "uncertain" && (evaluation.failures?.length ?? 0) > 0) ||
-    (evaluation.status !== "passed" && ciWaitExpired);
+  const readiness = assessPrReadiness({
+    quality: currentQuality,
+    qualityNeedsDraft: maintenance
+      ? maintenance.qualityVerification?.status !== "passed"
+      : quality === undefined,
+    contentIdentity: maintenance
+      ? maintenance.qualityVerification?.contentIdentity
+      : quality?.contentIdentity,
+    review: review.success ? review.data : null,
+    unresolvedFeedback: unresolvedHumanRequests,
+    ci: evaluation,
+    publishedHead: record.pullRequest.headSha,
+    ciExpired: ciWaitExpired,
+  });
   await refreshPrAutomationOutcome({
     github,
     project,
@@ -97,7 +104,7 @@ export async function refreshTaskSessionCiOutcome(options: {
     headSha: record.pullRequest.headSha!,
     // Pending registration or execution is not a reason to downgrade a normal
     // PR. Neither pending nor uncertain evidence can promote an existing draft.
-    ...(requiresDraft ? { draft: true } : evaluation.status === "passed" ? { draft: false } : {}),
+    ...(readiness.desiredDraft === undefined ? {} : { draft: readiness.desiredDraft }),
     ...(authority && record.expectedBranch && typeof github.ensurePullRequestReady === "function"
       ? {
           readiness: {
@@ -107,6 +114,7 @@ export async function refreshTaskSessionCiOutcome(options: {
       : {}),
     facts: [
       ...ciOutcomeFacts(evaluation),
+      ...draftReasonFacts(readiness.reasons),
       ...(unresolvedHumanRequests
         ? ["Human-requested changes remain unresolved or unverified."]
         : []),

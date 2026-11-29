@@ -146,9 +146,10 @@ describe("publishTaskSessionCard", () => {
 
     const publicationOptions = vi.mocked(publishCard).mock.calls[0]?.[0];
     expect(publicationOptions?.reviewResult).toBe("Passed");
-    await expect(publicationOptions?.beforePushVerification?.()).resolves.toEqual(
-      preparedReviewPublication,
-    );
+    await expect(publicationOptions?.beforePushVerification?.()).resolves.toEqual({
+      ...preparedReviewPublication,
+      quality: currentEvidence,
+    });
   });
 
   it("keeps an explicitly cleared review disclosure after current verification", async () => {

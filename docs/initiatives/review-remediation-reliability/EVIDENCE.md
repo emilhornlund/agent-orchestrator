@@ -1,5 +1,18 @@
 # Verification evidence
 
+## Task 16, 2026-11-29
+
+Phase 4 gate on `4d9b537`: `yarn validate` exit 0 (202 files, 3366 tests) and build exit 0. Live
+#280 classified the body as two separate asks, retained the inline parent review ID and general
+request, and edited the requested source. The first follow-up implementation review reported a
+conflict with the earlier exact introductory sentence; retain this as an observed
+scope-interpretation defect for final qualification.
+
+Task 16 focused readiness/publication tests passed (83 tests), with typecheck and ESLint passing.
+The matrix distinguishes optional quality, required proof gaps, current human requests and stale or
+pending CI. The larger initial-publication/CI command hit its tool timeout and its results are not
+counted; full Phase 5 qualification follows.
+
 ## Task 15, 2026-11-29
 
 Candidate based on `7dd5625`: 44 focused feedback, store and reply tests passed; typecheck passed.

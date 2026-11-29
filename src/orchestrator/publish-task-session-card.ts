@@ -353,6 +353,7 @@ export async function publishTaskSessionCard(
       );
       return {
         ...preparedReviewPublication,
+        quality: preparedEvidence,
         reviewResult: preparedReviewPublication?.reviewResult ?? options.reviewResult,
         reviewDisclosure:
           preparedReviewPublication === undefined

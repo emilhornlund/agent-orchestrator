@@ -521,6 +521,9 @@ unresolved problems remain.
   draft status, but recorded material unresolved concerns must not be represented as resolved.
 - Failed, skipped, and uncertain checks are not represented as successful.
 - Exhausted remediation attempts cannot postpone draft PR publication.
+- Initial publication, corrections and CI updates use explicit reason codes for unverified
+  configured checks, stale review, material defects, required evidence gaps, outstanding requests,
+  and exact-head CI. Preserve the original publication decision when retrying its mutation journal.
 - A draft PR may be marked ready for review after outstanding issues are addressed and its status is
   accurately reported, without requiring an AI reviewer's approval.
 
