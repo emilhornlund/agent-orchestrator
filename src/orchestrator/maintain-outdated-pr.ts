@@ -31,6 +31,7 @@ import type { TaskMutationQueue } from "../task-session/task-mutation-queue.js";
 import type { CommandRunner } from "../process/command-runner.js";
 import { readTrustedCommitState, writeTrustedCommitState } from "./trusted-commit-state.js";
 import { completedMaintenanceCheckpointForRecovery } from "../task-session/maintenance-publication-recovery.js";
+import { assessPrReadiness } from "../task-session/pr-readiness.js";
 
 export interface MaintainOutdatedPrOptions {
   project: ProjectConfig;
@@ -391,11 +392,20 @@ async function verifyQuality(
     throw new Error(
       "Maintenance source changed during advisory checks; preserving work without publication",
     );
-  const passed =
-    validation.status === "passed" &&
-    (coverage === null || coverage.status === "passed") &&
-    review?.reviewedContentIdentity === contentIdentity &&
-    review.verdict === "pass";
+  const passed = !assessPrReadiness({
+    quality: {
+      currentContentIdentity: contentIdentity,
+      validation,
+      coverage,
+      review,
+      ...(options.project.repository.validationCommand === undefined
+        ? {}
+        : { validationCommand: options.project.repository.validationCommand }),
+      ...(options.project.repository.coverageCommand === undefined
+        ? {}
+        : { coverageCommand: options.project.repository.coverageCommand }),
+    },
+  }).draft;
   record({
     status: passed ? "passed" : "uncertain",
     validation,

@@ -1,5 +1,12 @@
 # Verification evidence
 
+## Task 17, 2026-11-29
+
+Candidate based on `463fa75`: readiness and real-Git maintenance tests passed (23), plus typecheck
+and ESLint. Prepared maintenance with unconfigured validation retains skipped local validation and
+passing overall evidence. It is still draft while awaiting current CI. Configured failures and
+unavailable review remain uncertain.
+
 ## Task 16, 2026-11-29
 
 Phase 4 gate on `4d9b537`: `yarn validate` exit 0 (202 files, 3366 tests) and build exit 0. Live
