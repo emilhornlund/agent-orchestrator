@@ -192,6 +192,10 @@ function toFeedbackEntries(observation: ObservedTaskSessionReviewCard): Feedback
         createdAt: review.submittedAt,
         updatedAt: null,
         body: review.body,
+        ...(review.state === undefined ? {} : { reviewState: review.state }),
+        ...(review.authorAssociation === undefined
+          ? {}
+          : { authorAssociation: review.authorAssociation }),
         ...(review.supersessionOnly === true ? { supersessionOnly: true } : {}),
         ...(review.commitSha === undefined ? {} : { commitSha: review.commitSha }),
         headSha: observation.headSha,
@@ -206,9 +210,20 @@ function toFeedbackEntries(observation: ObservedTaskSessionReviewCard): Feedback
         kind: "inline-comment",
         id: String(comment.id),
         author: comment.author,
-        createdAt: review.submittedAt,
-        updatedAt: null,
+        createdAt: comment.createdAt ?? review.submittedAt,
+        createdAtSource: comment.createdAt === undefined ? "parent-review-submission" : "provider",
+        updatedAt: comment.updatedAt ?? null,
         body: comment.body,
+        parentReviewId: String(comment.reviewId ?? review.id),
+        ...(comment.parentCommentId === undefined
+          ? {}
+          : { parentCommentId: String(comment.parentCommentId) }),
+        ...(comment.originalCommitSha === undefined
+          ? {}
+          : { originalCommitSha: comment.originalCommitSha }),
+        ...(comment.authorAssociation === undefined
+          ? {}
+          : { authorAssociation: comment.authorAssociation }),
         ...(comment.commitSha === undefined ? {} : { commitSha: comment.commitSha }),
         headSha: observation.headSha,
         ...(comment.path === undefined ? {} : { path: comment.path }),

@@ -262,6 +262,8 @@ export interface PullRequestReview {
   author: string | null;
   authorIsBot?: boolean;
   submittedAt: string;
+  state?: string;
+  authorAssociation?: string;
   inlineComments: InlineReviewComment[];
   source?: "current-head" | "carried-forward";
   supersessionOnly?: boolean;
@@ -281,10 +283,19 @@ interface RequestedChangesReview {
   author: string | null;
   authorIsBot?: boolean;
   state: string;
+  authorAssociation?: string;
   submittedAt: string;
 }
 
-interface ValidatedInlineReviewComment {
+interface InlineFeedbackProvenance {
+  createdAt?: string;
+  updatedAt?: string;
+  originalCommitSha?: string;
+  parentCommentId?: number;
+  authorAssociation?: string;
+}
+
+interface ValidatedInlineReviewComment extends InlineFeedbackProvenance {
   id?: number;
   reviewId: number | null;
   commitSha?: string;
@@ -319,7 +330,7 @@ interface ValidatedReviewThread {
   comments: ValidatedReviewThreadComment[];
 }
 
-export interface InlineReviewComment {
+export interface InlineReviewComment extends InlineFeedbackProvenance {
   id?: number;
   reviewId?: number;
   commitSha?: string;
@@ -544,6 +555,9 @@ function validateRequestedChangesReview(value: unknown): RequestedChangesReview 
     commitId,
     author,
     state,
+    ...(typeof value.author_association === "string"
+      ? { authorAssociation: value.author_association }
+      : {}),
     ...(isRecord(user) && typeof user.type === "string"
       ? { authorIsBot: user.type === "Bot" }
       : {}),
@@ -596,6 +610,51 @@ function parsePaginatedGitHubResponseUnsafe(
   return values;
 }
 
+function inlineFeedbackProvenance(value: Record<string, unknown>): InlineFeedbackProvenance {
+  const fields: InlineFeedbackProvenance = {};
+  for (const [key, provider] of [
+    ["createdAt", "created_at"],
+    ["updatedAt", "updated_at"],
+  ] as const) {
+    const time = value[provider];
+    if (time === undefined || time === null) continue;
+    if (typeof time !== "string" || !Number.isFinite(Date.parse(time)))
+      throw new Error("Invalid inline feedback timestamp");
+    fields[key] = time;
+  }
+  if (
+    typeof value.original_commit_id === "string" &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu.test(value.original_commit_id)
+  )
+    fields.originalCommitSha = value.original_commit_id;
+  if (
+    typeof value.in_reply_to_id === "number" &&
+    Number.isSafeInteger(value.in_reply_to_id) &&
+    value.in_reply_to_id > 0
+  )
+    fields.parentCommentId = value.in_reply_to_id;
+  if (typeof value.author_association === "string" && value.author_association.trim())
+    fields.authorAssociation = value.author_association;
+  return fields;
+}
+
+function copyInlineFeedbackProvenance(
+  comment?: InlineFeedbackProvenance,
+): InlineFeedbackProvenance {
+  if (!comment) return {};
+  return {
+    ...(comment.createdAt === undefined ? {} : { createdAt: comment.createdAt }),
+    ...(comment.updatedAt === undefined ? {} : { updatedAt: comment.updatedAt }),
+    ...(comment.originalCommitSha === undefined
+      ? {}
+      : { originalCommitSha: comment.originalCommitSha }),
+    ...(comment.parentCommentId === undefined ? {} : { parentCommentId: comment.parentCommentId }),
+    ...(comment.authorAssociation === undefined
+      ? {}
+      : { authorAssociation: comment.authorAssociation }),
+  };
+}
+
 function validateInlineReviewComment(value: unknown): ValidatedInlineReviewComment {
   if (!isRecord(value)) {
     throw new Error("GitHub CLI returned an invalid inline review comment");
@@ -640,6 +699,7 @@ function validateInlineReviewComment(value: unknown): ValidatedInlineReviewComme
 
   return {
     ...(typeof id === "number" ? { id } : {}),
+    ...inlineFeedbackProvenance(value),
     reviewId,
     ...(typeof commitSha === "string" ? { commitSha } : {}),
     body,
@@ -3188,6 +3248,7 @@ export class GitHubClient {
         .filter((review) => ["CHANGES_REQUESTED", "APPROVED"].includes(review.state))
         .map((review) => [review.author, review.id]),
     );
+    const inlineById = new Map(inlineComments.map((comment) => [comment.id, comment]));
     const currentReviewFeedback = currentHeadReviews.map((review) => {
       const historical =
         includeDiscussions &&
@@ -3213,6 +3274,10 @@ export class GitHubClient {
         author: review.author,
         ...(review.authorIsBot === undefined ? {} : { authorIsBot: review.authorIsBot }),
         submittedAt: review.submittedAt,
+        ...(includeDiscussions ? { state: review.state } : {}),
+        ...(review.authorAssociation === undefined
+          ? {}
+          : { authorAssociation: review.authorAssociation }),
         inlineComments: inlineComments
           .filter((comment) => comment.reviewId === review.id)
           .map((comment): InlineReviewComment => {
@@ -3222,6 +3287,7 @@ export class GitHubClient {
               comment.id === undefined ? undefined : threadStateByCommentId.get(comment.id);
 
             return {
+              ...copyInlineFeedbackProvenance(comment),
               body: comment.body,
               author: comment.author,
               ...(comment.authorIsBot === undefined ? {} : { authorIsBot: comment.authorIsBot }),
@@ -3258,9 +3324,10 @@ export class GitHubClient {
             submittedAt: review.submittedAt,
             source: "carried-forward" as const,
             inlineComments: comments.map((comment): InlineReviewComment => ({
+              ...copyInlineFeedbackProvenance(inlineById.get(comment.id)),
               id: comment.id,
               reviewId: comment.reviewId,
-              commitSha: review.commitId,
+              commitSha: inlineById.get(comment.id)?.commitSha ?? review.commitId,
               isResolved: comment.isResolved,
               isOutdated: comment.isOutdated,
               body: comment.body,

@@ -1,5 +1,12 @@
 # Verification evidence
 
+## Task 13, 2026-11-29
+
+Phase 3 gate at `8296a54`: `yarn validate` and `yarn build` exit 0 (201 files, 3364 tests). Phase 2
+live #280 reached Human Review with `Validate` passing on `e00267bf187f`. Task 13 passed 117 focused
+GitHub, classification and feedback-cycle tests and typecheck. The reviewed REST/thread fixture
+preserves the original commit, reply and parent review IDs, and exact comment dates.
+
 ## Task 12, 2026-11-29
 
 The candidate based on `ae399c1` filters source work and retains the full verdict separately in the

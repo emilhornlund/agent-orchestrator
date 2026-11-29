@@ -540,6 +540,8 @@ context.
 - Review summaries, inline review comments, and general PR comments are considered.
 - File and line context is retained when available; feedback without inline context remains
   eligible.
+- Retain inline parent review and reply identities, original/current commits and supplied
+  timestamps. Label a parent-review timestamp fallback explicitly when no comment date is known.
 - Edited comments are read in their latest form, and deleted or superseded comments are not treated
   as active requests.
 - Previously handled feedback remains traceable without automatically restarting completed work.
