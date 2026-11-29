@@ -1,7 +1,6 @@
 # Baseline
 
-Status: source, runtime and focused behavior verified on 2026-11-29. The full host validation rerun
-is tracked below; historical results do not qualify a new build.
+Status: verified on 2026-11-29. Historical results do not qualify a new build.
 
 Record before task 01:
 
@@ -54,6 +53,6 @@ Record before task 01:
   `yarn validate` at `80fb986` failed only on Prettier for the 27 prepared Markdown files. Formatted
   baseline lint, formatting and typecheck passed; the first test invocation exceeded the tool's
   240-second deadline, so no full-suite result was inferred. Fresh validation log:
-  `/tmp/opencode/review-reliability-045c9a2-baseline-validate.log`.
+  `/tmp/opencode/review-reliability-045c9a2-baseline-validate.log`, exit 0 (198 files, 3347 tests).
 - Focused baseline lifecycle/planning/implementation/task-store tests exit 0:
   `/tmp/opencode/review-reliability-045c9a2-baseline-focused.log`.

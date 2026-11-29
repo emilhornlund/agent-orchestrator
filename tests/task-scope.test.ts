@@ -2,10 +2,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { buildTaskSessionReviewPrompt } from "../src/opencode/build-task-session-review-prompt.js";
+import { parseImplementationReviewResult } from "../src/task-session/implementation-review-result.js";
 import { ProjectRunAuthority } from "../src/task-session/project-run-authority.js";
 import type { RunRecord } from "../src/task-session/run-record.js";
 import { RunStore } from "../src/task-session/run-store.js";
-import { readTaskScope, retainOriginalTaskScope } from "../src/task-session/task-scope.js";
+import {
+  readTaskScope,
+  retainOriginalTaskScope,
+  retainedReviewScope,
+} from "../src/task-session/task-scope.js";
 
 const card = {
   id: "card",
@@ -131,5 +137,113 @@ describe("attempt-owned task scope", () => {
       (v) => v,
     );
     expect(() => authority.run(() => readTaskScope("project", card.id))).toThrow();
+  });
+
+  it("uses the retained card criterion instead of extra plan requirements or a particular design", () => {
+    const authority = attempt("review");
+    const scope = retainOriginalTaskScope(authority, card);
+    const revision = scope.revision;
+    const contentIdentity = `sha256:${"a".repeat(64)}`;
+    const prompt = buildTaskSessionReviewPrompt({
+      projectId: "project",
+      card: { ...card, desc: "Added later by an unrelated edit" },
+      scope,
+      approvedPlan: {
+        version: 1,
+        projectId: "project",
+        cardId: card.id,
+        requirements: [
+          { id: "PLAN-REDIS", text: "Use Redis", verification: "Inspect Redis writes" },
+        ],
+        steps: [],
+        blockers: [],
+        assumptions: [],
+      },
+      contentIdentity,
+      diff: { staged: "", unstaged: "", untracked: [] },
+      validation: {
+        status: "skipped",
+        command: "",
+        contentIdentity,
+        exitCode: null,
+        diagnostic: "Not configured",
+        startedAt: "2026-11-29T12:00:00.000Z",
+        completedAt: "2026-11-29T12:00:00.000Z",
+        aborted: false,
+        timedOut: false,
+      },
+      coverage: null,
+    });
+    expect(prompt).toContain(card.desc);
+    expect(prompt).not.toContain("Added later");
+    expect(prompt).toContain('"requirementId": "CARD"');
+    expect(prompt).not.toContain('"requirementId": "PLAN-REDIS"');
+    expect(prompt).not.toContain("Assess every plan requirement exactly once");
+
+    const wire = {
+      version: 1,
+      projectId: "project",
+      cardId: card.id,
+      verdict: "pass",
+      scopeRevision: revision,
+      reviewedContentIdentity: contentIdentity,
+      requirementAssessments: [
+        {
+          requirementId: "CARD",
+          status: "satisfied",
+          details: "Persists via SQLite",
+          evidence: ["storage.test.ts"],
+        },
+      ],
+      blockingFindings: [],
+    };
+    const expectations = authority.run(() =>
+      retainedReviewScope(wire, "project", card.id, ["PLAN-REDIS"]),
+    );
+    const parse = (value: unknown) =>
+      parseImplementationReviewResult(value, {
+        projectId: "project",
+        cardId: card.id,
+        contentIdentity,
+        ...expectations,
+      });
+    expect(parse(wire).verdict).toBe("pass");
+    expect(() =>
+      parse({
+        ...wire,
+        requirementAssessments: [
+          { ...wire.requirementAssessments[0], requirementId: "PLAN-REDIS" },
+        ],
+      }),
+    ).toThrow();
+    expect(
+      parse({
+        ...wire,
+        verdict: "fail",
+        blockingFindings: [
+          {
+            kind: "defect",
+            summary: "Deletes unrelated settings",
+            detail: "The migration drops the existing theme column.",
+          },
+        ],
+      }).verdict,
+    ).toBe("fail");
+    expect(
+      parse({
+        ...wire,
+        verdict: "fail",
+        requirementAssessments: [
+          {
+            ...wire.requirementAssessments[0],
+            status: "unsatisfied",
+            details: "Changes disappear after reload",
+          },
+        ],
+      }).verdict,
+    ).toBe("fail");
+    expect(retainedReviewScope({}, "project", card.id, ["LEGACY"])).toEqual({
+      requirementIds: ["LEGACY"],
+    });
   });
 });

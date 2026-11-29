@@ -34,6 +34,7 @@ import {
 import type { TrelloCard } from "../trello/trello-client.js";
 import { getSessionLogPath } from "../logging/session-log.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
+import { readTaskScope, taskScopeCriterion } from "./task-scope.js";
 
 export class TaskSessionReviewError extends Error {
   constructor(
@@ -213,6 +214,9 @@ export async function runTaskSessionReview(
   }
 
   const storedPlan = planStore.read(card.id);
+  const scope = readTaskScope(project.id, card.id);
+  const requirements =
+    scope === null ? (storedPlan?.plan.requirements ?? []) : [taskScopeCriterion(scope)];
 
   if (
     storedPlan !== null &&
@@ -279,6 +283,7 @@ export async function runTaskSessionReview(
     projectId: project.id,
     card,
     ...(storedPlan === null ? {} : { approvedPlan: storedPlan.plan }),
+    ...(scope === null ? {} : { scope }),
     contentIdentity,
     diff,
     validation,
@@ -359,7 +364,8 @@ export async function runTaskSessionReview(
       review = parseImplementationReviewResult(JSON.parse(runResult.output) as unknown, {
         projectId: project.id,
         cardId: card.id,
-        requirementIds: (storedPlan?.plan.requirements ?? []).map((requirement) => requirement.id),
+        requirementIds: requirements.map((requirement) => requirement.id),
+        ...(scope === null ? {} : { scopeRevision: scope.revision }),
         contentIdentity,
         previousFindingIds: (previousFindings ?? []).map(({ id }) => id),
         previousFindings: (previousFindings ?? []).map(
@@ -403,7 +409,7 @@ export async function runTaskSessionReview(
   }
 
   return {
-    review: withReviewRequirementText(review, storedPlan?.plan.requirements ?? []),
+    review: withReviewRequirementText(review, requirements),
     runResult,
     contentIdentity,
     previousFindings: (previousFindings ?? []).map(

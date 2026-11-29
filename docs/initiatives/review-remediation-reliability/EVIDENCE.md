@@ -1,5 +1,13 @@
 # Verification evidence
 
+## Task 02, 2026-11-29
+
+On the task 02 candidate based on `3b0a9aa`, 7 focused scope, planning, plan-review,
+implementation-review, maintenance-review and parser files passed (83 tests), and `yarn typecheck`
+passed. Tests show a SQLite alternative passes despite Redis advice, while rejected data loss, an
+unmet original criterion and an invented plan ID remain distinct. Archived reviews retain their
+existing wire contract; new scope-aware results require the exact revision and criterion.
+
 ## Task 01, 2026-11-29
 
 On the task 01 candidate based on `045c9a2`, the focused task scope, execution store, mocked

@@ -30,6 +30,25 @@ const taskScopeSchema = z
 
 export type TaskScope = z.infer<typeof taskScopeSchema>;
 
+export function cardWithOriginalTaskScope(card: TrelloCard, scope: TaskScope | null): TrelloCard {
+  if (!scope) return card;
+  if (scope.cardId !== card.id) throw new Error("Original task scope belongs to another card");
+  return { ...card, ...scope.originalCard };
+}
+
+export function taskScopeCriterion(scope: TaskScope): {
+  id: string;
+  text: string;
+  verification: string;
+} {
+  return {
+    id: scope.criterion.id,
+    text: scope.originalCard[scope.criterion.provenance.passage],
+    verification:
+      "Assess the original mandatory card requirements against repository and current-source evidence.",
+  };
+}
+
 function expectedOwner(authority: ProjectRunAuthority, cardId: string) {
   const record = authority.store.read();
   if (
@@ -104,4 +123,17 @@ export function readTaskScope(
   if (!authority) return null;
   const owner = expectedOwner(authority, cardId);
   return authority.read(key, (value) => parseOwnedScope(value, owner, expectedRevision));
+}
+
+/** Archived reviews without a scope revision keep their original wire contract. */
+export function retainedReviewScope(
+  review: { scopeRevision?: number | undefined },
+  projectId: string,
+  cardId: string,
+  legacyRequirementIds: readonly string[],
+): { scopeRevision?: number; requirementIds: readonly string[] } {
+  if (review.scopeRevision === undefined) return { requirementIds: legacyRequirementIds };
+  const scope = readTaskScope(projectId, cardId, review.scopeRevision);
+  if (!scope) throw new Error("Retained implementation review has no authoritative task scope");
+  return { requirementIds: [scope.criterion.id], scopeRevision: scope.revision };
 }

@@ -23,6 +23,7 @@ export interface RunPrMaintenanceReviewOptions {
     verification: string;
   }[];
   requirementIds: readonly string[];
+  scopeRevision?: number;
   preparedHead: string;
   contentIdentity: string;
   validation: TaskSessionValidationResult;
@@ -44,6 +45,7 @@ export async function runPrMaintenanceReview(
     projectId: options.project.id,
     cardId: options.card.id,
     reviewedContentIdentity: options.contentIdentity,
+    ...(options.scopeRevision === undefined ? {} : { scopeRevision: options.scopeRevision }),
   };
   const prompt = [
     "Independently review the prepared implementation after target synchronization against each task requirement. This is a READ-ONLY advisory review: never edit files or perform Git/GitHub actions. Negative or unavailable checks do not veto publishing safe changes.",
@@ -57,7 +59,7 @@ export async function runPrMaintenanceReview(
     "The orchestrator already ran these commands and verified their exact-source identities. Do NOT mark tests or validation unverified merely because your read-only session cannot execute commands. Assess actual code coverage and correctness independently; successful tests do not automatically imply the requirements are satisfied.",
     "A blocking finding must be a material issue: an unsatisfied approved requirement, a demonstrable correctness defect, a violation of an applicable repository contract, or a regression introduced by this implementation. Serious demonstrable defects remain blocking even when not explicitly mentioned in the task. Explain evidence and impact; do not block on an issue that is not material.",
     "Do not report unrelated refactoring opportunities, stylistic preferences without an applicable contract, optional enhancements beyond approved scope, unsupported hypothetical problems, or requests to redesign an otherwise correct implementation as blocking findings. These may not cause a failed review.",
-    "Return ONLY one JSON object with exactly: version, projectId, cardId, verdict ('pass'|'fail'), requirementAssessments, blockingFindings, reviewedContentIdentity.",
+    `Return ONLY one JSON object with exactly: version, projectId, cardId, verdict ('pass'|'fail'), requirementAssessments, blockingFindings, reviewedContentIdentity${options.scopeRevision === undefined ? "" : `, and scopeRevision (${options.scopeRevision})`}.`,
     "Every requirementAssessments item has requirementId, status ('satisfied'|'unsatisfied'), details (nonblank string), evidence (array of nonblank strings). Include each requested ID exactly once.",
     "Every blockingFindings entry must be an object: {kind: 'defect'|'incomplete'|'contract-violation', summary: nonblank string, detail: nonblank string, location?: {filePath: repository-relative string, line?: positive integer}, recommendation?: nonblank string, requirementIds?: string[]}. Explain concrete evidence and impact. Include an actionable correction and location when available, and exact approved IDs in requirementIds if the finding explains why those requirements are unsatisfied.",
     "Verdict 'pass' requires all requirements satisfied and no blocking findings. A valid 'fail' requires an unsatisfied requirement or a structured blocking finding. Never change a genuine finding just to pass.",
@@ -117,6 +119,7 @@ export async function runPrMaintenanceReview(
           cardId: options.card.id,
           requirementIds: options.requirementIds,
           contentIdentity: options.contentIdentity,
+          scopeRevision: options.scopeRevision,
         }),
         options.approvedRequirements,
       );

@@ -83,6 +83,7 @@ import { redactSecrets, sanitizeControlledText } from "../security/redact-secret
 import { hasVerifiedWorkflowMove } from "./reconcile-workflow-mutations.js";
 import { buildTaskSessionReviewRepairPrompt } from "../opencode/build-task-session-review-repair-prompt.js";
 import {
+  implementationReviewResultSchema,
   parseCachedImplementationReviewResult,
   type ImplementationReviewResult,
 } from "../task-session/implementation-review-result.js";
@@ -161,7 +162,13 @@ import {
 } from "../task-session/verified-publication-decision.js";
 import { TaskExecutionStore } from "../task-session/task-execution-store.js";
 import { TaskPlanStore } from "../task-session/task-plan-store.js";
-import { retainOriginalTaskScope } from "../task-session/task-scope.js";
+import {
+  cardWithOriginalTaskScope,
+  readTaskScope,
+  retainOriginalTaskScope,
+  retainedReviewScope,
+  taskScopeCriterion,
+} from "../task-session/task-scope.js";
 import { TaskMutationQueue, type TaskMutationEvent } from "../task-session/task-mutation-queue.js";
 import {
   reconcileTaskSession,
@@ -3848,6 +3855,18 @@ async function runTaskSessionWorkflowAttempt(
       const card = latestHumanReviewCards.find((candidate) => candidate.id === observation.cardId);
       const storedPlan = planStore.read(observation.cardId);
       if (task === null || card === undefined) continue;
+      const scope = readTaskScope(project.id, card.id);
+      const requirements =
+        scope === null
+          ? (storedPlan?.plan.requirements ?? [
+              {
+                id: "TASK",
+                text: `${card.name}\n${card.desc}`,
+                verification:
+                  "Inspect the actual task implementation and available quality evidence",
+              },
+            ])
+          : [taskScopeCriterion(scope)];
       if (storedPlan === null) {
         const diagnosticKey = `${project.id}:${observation.cardId}:${observation.headSha}`;
         if (!reportedMissingMaintenancePlans.has(diagnosticKey)) {
@@ -3883,9 +3902,7 @@ async function runTaskSessionWorkflowAttempt(
         eligible: observation.baseRelation === "behind" || observation.baseRelation === "diverged",
         hasRequestedChanges: pendingHuman,
         hasUnresolvedFeedback: pendingHuman,
-        requirementIds: (storedPlan?.plan.requirements ?? [{ id: "TASK" }]).map(
-          (requirement) => requirement.id,
-        ),
+        requirementIds: requirements.map((requirement) => requirement.id),
         review: async ({
           contentIdentity,
           preparedHead,
@@ -3898,16 +3915,10 @@ async function runTaskSessionWorkflowAttempt(
           runPrMaintenanceReview({
             openCode,
             project,
-            card,
+            card: cardWithOriginalTaskScope(card, scope),
             worktreePath: taskResources(project, card.id).path,
-            approvedRequirements: storedPlan?.plan.requirements ?? [
-              {
-                id: "TASK",
-                text: `${card.name}\n${card.desc}`,
-                verification:
-                  "Inspect the actual task implementation and available quality evidence",
-              },
-            ],
+            approvedRequirements: requirements,
+            ...(scope === null ? {} : { scopeRevision: scope.revision }),
             changedFiles: await git.getChangedFiles(taskResources(project, card.id).path, baseHead),
             requirementIds,
             preparedHead,
@@ -6581,7 +6592,12 @@ async function runTaskSessionWorkflowAttempt(
         return parseCachedImplementationReviewResult(value, {
           projectId: project.id,
           cardId: activeCard.id,
-          requirementIds: reviewRequirementIds,
+          ...retainedReviewScope(
+            implementationReviewResultSchema.parse(value),
+            project.id,
+            activeCard.id,
+            reviewRequirementIds,
+          ),
           contentIdentity: identity,
           previousFindingIds,
           ...(originalPreviousFindings === undefined
@@ -7106,8 +7122,12 @@ async function runTaskSessionWorkflowAttempt(
         return parseCachedImplementationReviewResult(value, {
           projectId: project.id,
           cardId: activeCard.id,
-          requirementIds:
+          ...retainedReviewScope(
+            implementationReviewResultSchema.parse(value),
+            project.id,
+            activeCard.id,
             planStore.read(activeCard.id)?.plan.requirements.map(({ id }) => id) ?? [],
+          ),
           contentIdentity: freshIdentity,
           previousFindingIds,
           ...(originalPreviousFindings === undefined

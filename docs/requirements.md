@@ -203,6 +203,8 @@ the final outcome.
 - Validation failures and independent AI review findings have separate configurable
   improvement-attempt limits. These steps provide information to the agent, which decides what
   feedback to act on. Relevant checks may be rerun to report the latest results.
+- Assess the original task and applicable repository contracts independently of the plan. A proposed
+  design or verification method cannot itself make an otherwise correct solution fail.
 - Exhausting either limit must not prevent PR delivery.
 - Create a normal pull request when configured checks have demonstrably passed and no known material
   unresolved quality or human-review issues remain. Otherwise publish a draft pull request and

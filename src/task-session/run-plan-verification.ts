@@ -10,6 +10,7 @@ import type { TrelloCard } from "../trello/trello-client.js";
 import { getSessionLogPath } from "../logging/session-log.js";
 import { TaskExecutionStore } from "./task-execution-store.js";
 import { TaskPlanStore } from "./task-plan-store.js";
+import { cardWithOriginalTaskScope, readTaskScope } from "./task-scope.js";
 import {
   buildPlanVerificationPrompt,
   parsePlanVerificationResult,
@@ -71,11 +72,12 @@ export async function runPlanVerification(
     );
   }
 
+  const originalCard = cardWithOriginalTaskScope(card, readTaskScope(projectId, card.id));
   const prompt = buildPlanVerificationPrompt({
     projectId,
     cardId: card.id,
-    cardTitle: card.name,
-    cardDescription: card.desc,
+    cardTitle: originalCard.name,
+    cardDescription: originalCard.desc,
     planRevision: storedPlan.planRevision,
     plan: storedPlan.plan,
     ...(attachmentContext === undefined ? {} : { attachmentContext }),

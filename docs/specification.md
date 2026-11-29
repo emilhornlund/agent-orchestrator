@@ -445,6 +445,10 @@ implementation proceeds to publication.
 - Negative, malformed, missing, or unavailable reviewer output is recorded but never treated as an
   implementation failure or publication veto.
 - A reviewer is not required to approve the final implementation.
+- With a retained authoritative scope, the independent review assesses the original mandatory task
+  requirements against current evidence. Advice in the plan does not add mandatory assessment IDs or
+  prescribe a particular valid design. Material repository violations and regressions remain
+  eligible findings. Retained legacy results keep their original assessment contract.
 
 ### REQ-VAL-003 — Separate bounded improvement attempts
 

@@ -66,6 +66,7 @@ export const implementationReviewResultSchema = z
     blockingFindings: z.array(blockingFindingSchema),
     previousFindingAssessments: z.array(previousFindingAssessmentSchema).optional(),
     reviewedContentIdentity: contentIdentity,
+    scopeRevision: z.number().int().positive().safe().optional(),
   })
   .superRefine((result, ctx) => {
     const assessmentIds = new Set<string>();
@@ -200,6 +201,7 @@ export interface ImplementationReviewExpectations {
   cardId: string;
   requirementIds: readonly string[];
   contentIdentity: string;
+  scopeRevision?: number | undefined;
   previousFindingIds?: readonly string[];
   previousFindings?: readonly {
     id: string;
@@ -214,6 +216,8 @@ export function parseImplementationReviewResult(
   expected: ImplementationReviewExpectations,
 ): ImplementationReviewResult {
   const result = implementationReviewResultSchema.parse(value);
+  if (result.scopeRevision !== expected.scopeRevision)
+    throw new Error("Implementation review scope revision does not match");
 
   const expectedPreviousIds = expected.previousFindingIds ?? [];
   const assessments = result.previousFindingAssessments ?? [];
@@ -297,6 +301,13 @@ export function parseImplementationReviewResult(
   }
 
   const expectedIds = new Set(expected.requirementIds);
+  if (
+    expected.scopeRevision !== undefined &&
+    result.blockingFindings.some((finding) =>
+      finding.requirementIds?.some((requirementId) => !expectedIds.has(requirementId)),
+    )
+  )
+    throw new Error("Implementation review linked a finding outside the authoritative scope");
 
   if (
     expectedIds.size !== expected.requirementIds.length ||
