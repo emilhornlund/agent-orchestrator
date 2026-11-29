@@ -260,7 +260,9 @@ the final outcome.
   are not silently overwritten or reported as fixed.
 - Preserve explicit human scope clarifications with the verified request revision. Supply the same
   narrow scope context to later correction and verification stages; accepting partial work does not
-  establish that omitted requirements were implemented.
+  establish that omitted requirements were implemented. Resolving a review thread or making it
+  outdated does not revoke its verified scope authorization. An explicit, applicable withdrawal or
+  replacement must identify the verified scope it supersedes.
 - It moves the card from `Human Review` to `Working`, addresses feedback on the existing task
   branch, and updates the same pull request rather than creating a replacement.
 - It offers validation and independent AI review as bounded, advisory follow-up steps. Failed,

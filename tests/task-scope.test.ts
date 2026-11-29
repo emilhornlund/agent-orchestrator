@@ -1,17 +1,24 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectConfig } from "../src/config/config.js";
 import { buildTaskSessionReviewPrompt } from "../src/opencode/build-task-session-review-prompt.js";
 import { buildTaskSessionReviewRepairPrompt } from "../src/opencode/build-task-session-review-repair-prompt.js";
+import { OpenCodeClient } from "../src/opencode/opencode-client.js";
 import { verifiedFeedbackScopeLines } from "../src/opencode/task-scope-prompt.js";
-import { feedbackSourceRevision } from "../src/task-session/classify-current-feedback.js";
+import {
+  classifyCurrentFeedback,
+  feedbackSourceRevision,
+} from "../src/task-session/classify-current-feedback.js";
 import {
   parseFeedbackLedger,
   type FeedbackLedgerEntry,
 } from "../src/task-session/feedback-ledger.js";
+import { FeedbackLedgerStore } from "../src/task-session/feedback-ledger-store.js";
 import { parseImplementationReviewResult } from "../src/task-session/implementation-review-result.js";
 import { ProjectRunAuthority } from "../src/task-session/project-run-authority.js";
+import { reconcileFeedbackRound } from "../src/task-session/reconcile-feedback-round.js";
 import type { RunRecord } from "../src/task-session/run-record.js";
 import { RunStore } from "../src/task-session/run-store.js";
 import {
@@ -339,6 +346,182 @@ describe("attempt-owned task scope", () => {
       authority.run(() => verifiedFeedbackScopeLines("project", card.id).join("\n")),
     ).not.toContain(exception);
   });
+
+  it.each(["isResolved", "isOutdated"] as const)(
+    "keeps a verified inline exception in later correction prompts after %s and restart",
+    async (flag) => {
+      const authority = attempt("inline-scope");
+      retainOriginalTaskScope(authority, card);
+      const storage = authority.store.storageRoot;
+      const project = {
+        id: "project",
+        repository: {
+          path: path.join(root, "repository"),
+          worktreeRoot: path.join(root, "worktrees"),
+        },
+        opencode: { review: {}, timeoutMinutes: 1 },
+      } as ProjectConfig;
+      const ledgerStore = new FeedbackLedgerStore(storage, project, authority);
+      const priorHead = "a".repeat(40);
+      const currentHead = "b".repeat(40);
+      const pullRequestUrl = "https://github.com/example/repo/pull/5";
+      const exception = "Use the new separator instead of the original separator.";
+      const inline: FeedbackLedgerEntry = {
+        id: "42",
+        kind: "inline-comment",
+        author: "reviewer",
+        body: exception,
+        path: "src/settings.ts",
+        line: 7,
+        originalLine: 7,
+        originalCommitSha: priorHead,
+        threadId: "thread-42",
+        parentReviewId: "17",
+        createdAt: "2026-11-29T12:00:00.000Z",
+        updatedAt: null,
+        headSha: priorHead,
+        status: "pending",
+        actionability: "unclassified",
+        verificationEvidence: [],
+        isResolved: false,
+        isOutdated: false,
+      };
+      const run = vi.fn(async () => ({
+        exitCode: 0,
+        errorOutput: "",
+        output: JSON.stringify({
+          version: 1,
+          assessments: [
+            {
+              feedbackId: "inline-comment:42",
+              sourceRevision: feedbackSourceRevision(inline),
+              actionability: "actionable",
+              substantiveChange: true,
+              scopeEffect: { kind: "clarification", quote: exception },
+            },
+          ],
+        }),
+      }));
+      const classify = (incoming: readonly FeedbackLedgerEntry[]) => {
+        const saved = ledgerStore.read(card.id);
+        return classifyCurrentFeedback({
+          project,
+          incoming,
+          pullRequestUrl,
+          previous: saved?.entries ?? [],
+          history: saved?.history ?? [],
+          worktreePath: project.repository.path,
+          openCode: new OpenCodeClient(run),
+          signal: new AbortController().signal,
+        });
+      };
+      ledgerStore.create(card.id, await classify([inline]));
+      const readback: FeedbackLedgerEntry = {
+        ...inline,
+        ...(flag === "isOutdated" ? { line: undefined } : {}),
+        [flag]: true,
+        headSha: currentHead,
+        actionability: "not-actionable",
+      };
+      const sync = async (...observed: FeedbackLedgerEntry[]) =>
+        reconcileFeedbackRound({
+          store: ledgerStore,
+          projectId: project.id,
+          cardId: card.id,
+          previousHeadSha: priorHead,
+          observedHeadSha: currentHead,
+          newlyObservedFeedback: await classify(observed),
+        });
+      const result = await sync(readback);
+      expect(result.remainingActionableFeedbackIds).toEqual([]);
+      expect(result.ledger.entries[0]).toMatchObject({
+        status: "closed",
+        actionability: "not-actionable",
+      });
+      expect(run).toHaveBeenCalledTimes(1);
+
+      const resumed = attempt("inline-scope", false);
+      const laterRepair = () =>
+        resumed.run(() =>
+          buildTaskSessionReviewRepairPrompt({
+            projectId: project.id,
+            card,
+            attempt: 1,
+            maxAttempts: 3,
+            review: {
+              version: 1,
+              projectId: project.id,
+              cardId: card.id,
+              verdict: "fail",
+              reviewedContentIdentity: currentHead,
+              requirementAssessments: [],
+              blockingFindings: [
+                {
+                  kind: "defect",
+                  summary: "Handle empty values",
+                  detail: "An unrelated input is not handled.",
+                },
+              ],
+            },
+          }),
+        );
+      expect(laterRepair()).toContain(`${exception}"},"active":true`);
+      expect(laterRepair()).toContain(`"sourceRevision":"${feedbackSourceRevision(inline)}"`);
+
+      const replacement = flag === "isOutdated";
+      const decision = replacement
+        ? "Use a colon instead of the new separator."
+        : "I withdraw the separator exception.";
+      const nextReview: FeedbackLedgerEntry = {
+        id: "44",
+        kind: "review",
+        author: inline.author,
+        body: `${decision} (${pullRequestUrl}#discussion_r42)`,
+        createdAt: "2026-11-29T12:10:00.000Z",
+        updatedAt: null,
+        headSha: currentHead,
+        status: "pending",
+        actionability: "unclassified",
+        verificationEvidence: [],
+      };
+      run.mockResolvedValueOnce({
+        exitCode: 0,
+        errorOutput: "",
+        output: JSON.stringify({
+          version: 1,
+          assessments: [
+            {
+              feedbackId: "review:44",
+              sourceRevision: feedbackSourceRevision(nextReview),
+              actionability: "discussion",
+              substantiveChange: true,
+              scopeEffect: { kind: replacement ? "clarification" : "withdrawal", quote: decision },
+              supersededFeedbackIds: ["inline-comment:42"],
+            },
+          ],
+        }),
+      });
+      const afterDecision = await sync(readback, nextReview);
+      expect(afterDecision.ledger.entries).toContainEqual(
+        expect.objectContaining({
+          id: "44",
+          supersedes: [
+            { feedbackId: "inline-comment:42", sourceRevision: feedbackSourceRevision(inline) },
+          ],
+        }),
+      );
+      expect(afterDecision.ledger.entries[0]).toMatchObject({ id: "42", status: "closed" });
+      expect(afterDecision.ledger.entries[0]?.isCurrent).not.toBe(false);
+      expect(laterRepair()).toContain(`${exception}"},"active":false`);
+      expect(laterRepair()).toContain(`${decision}"},"active":true`);
+
+      // An edited body on the same closed thread cannot reuse its older authorization.
+      await sync({ ...readback, body: `${exception} Only for the old prototype.` });
+      expect(laterRepair()).not.toContain(exception);
+      await sync(readback);
+      expect(laterRepair()).not.toContain(exception);
+    },
+  );
 
   it("retains the literal original passage across a restart and later edits to the card", () => {
     const original = retainOriginalTaskScope(attempt("first"), card);

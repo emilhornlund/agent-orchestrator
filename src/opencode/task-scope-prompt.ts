@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { feedbackSourceRevision } from "../task-session/classify-current-feedback.js";
-import { parseFeedbackLedger } from "../task-session/feedback-ledger.js";
+import {
+  parseFeedbackLedger,
+  verifiedFeedbackScopeSource,
+} from "../task-session/feedback-ledger.js";
 import { ProjectRunAuthority } from "../task-session/project-run-authority.js";
 import { cardWithOriginalTaskScope, readTaskScope } from "../task-session/task-scope.js";
 import type { TrelloCard } from "../trello/trello-client.js";
@@ -20,37 +22,35 @@ export function verifiedFeedbackScopeLines(projectId: string, cardId: string): s
   if (!ledger) return [];
   if (ledger.projectId !== projectId || ledger.cardId !== cardId)
     throw new Error("Verified feedback scope belongs to another task");
-  const withdrawn = new Set(
-    ledger.entries.flatMap((entry) =>
-      entry.isCurrent !== false && entry.scopeEffect?.kind === "withdrawal"
-        ? (entry.supersedes ?? []).map((target) => `${target.feedbackId}:${target.sourceRevision}`)
-        : [],
-    ),
-  );
-  const effects = ledger.entries.flatMap((entry) => {
-    if (
-      !entry.scopeEffect ||
-      entry.sourceRevision !== feedbackSourceRevision(entry) ||
-      entry.isOutdated ||
-      entry.isResolved
-    )
-      return [];
-    const feedbackId = `${entry.kind}:${entry.id}`;
-    return [
-      {
-        feedbackId,
-        sourceRevision: entry.sourceRevision,
-        requestRevision: entry.requestRevision,
-        headSha: entry.headSha,
-        author: entry.author,
-        effect: entry.scopeEffect,
-        // A review vote can retire the request without undoing a previously granted narrow scope exception.
-        active:
-          !withdrawn.has(`${feedbackId}:${entry.sourceRevision}`) &&
-          (entry.scopeEffect.kind === "clarification" || entry.isCurrent !== false),
-      },
-    ];
+  const sources = ledger.entries.flatMap((entry) => {
+    const source = verifiedFeedbackScopeSource(entry, ledger.history);
+    return source ? [{ entry, source, feedbackId: `${entry.kind}:${entry.id}` }] : [];
   });
+  const withdrawn = new Set<string>();
+  for (const { entry, source, feedbackId } of [...sources].sort(
+    (a, b) => Date.parse(b.source.createdAt) - Date.parse(a.source.createdAt),
+  )) {
+    if (
+      entry.isCurrent === false ||
+      withdrawn.has(`${feedbackId}:${source.sourceRevision}`) ||
+      !["withdrawal", "clarification"].includes(source.scopeEffect.kind)
+    )
+      continue;
+    for (const target of source.supersedes ?? [])
+      withdrawn.add(`${target.feedbackId}:${target.sourceRevision}`);
+  }
+  const effects = sources.map(({ entry, source, feedbackId }) => ({
+    feedbackId,
+    sourceRevision: source.sourceRevision,
+    requestRevision: source.requestRevision,
+    headSha: source.headSha,
+    author: source.author,
+    effect: source.scopeEffect,
+    // A vote or thread state can end work without undoing the verified scope decision.
+    active:
+      !withdrawn.has(`${feedbackId}:${source.sourceRevision}`) &&
+      (source.scopeEffect.kind === "clarification" || entry.isCurrent !== false),
+  }));
   if (effects.length === 0) return [];
   const evidence = JSON.stringify(effects);
   return [

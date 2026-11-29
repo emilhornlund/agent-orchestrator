@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 
 const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu);
@@ -59,7 +60,7 @@ const feedbackEntrySchema = z.strictObject({
   supersedes: z
     .array(
       z.strictObject({
-        feedbackId: z.string().regex(/^review:\d+$/u),
+        feedbackId: z.string().regex(/^(?:review|inline-comment):\d+$/u),
         sourceRevision: z.string().regex(/^[0-9a-f]{64}$/u),
       }),
     )
@@ -168,6 +169,75 @@ const feedbackLedgerSchema = z
 
 export type FeedbackLedgerEntry = z.infer<typeof feedbackEntrySchema>;
 export type FeedbackLedger = z.infer<typeof feedbackLedgerSchema>;
+
+export function feedbackSourceRevision(entry: FeedbackLedgerEntry): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        kind: entry.kind,
+        id: entry.id,
+        author: entry.author,
+        body: entry.body,
+        path: entry.path ?? null,
+        line: entry.line ?? null,
+        originalLine: entry.originalLine ?? null,
+        diffHunk: entry.diffHunk ?? null,
+        threadId: entry.threadId ?? null,
+        isResolved: entry.isResolved ?? false,
+        isOutdated: entry.isOutdated ?? false,
+      }),
+    )
+    .digest("hex");
+}
+
+function hasVerifiedScopeEffect(entry: FeedbackLedgerEntry): entry is FeedbackLedgerEntry & {
+  scopeEffect: NonNullable<FeedbackLedgerEntry["scopeEffect"]>;
+  sourceRevision: string;
+} {
+  return (
+    entry.scopeEffect !== undefined &&
+    !!entry.author &&
+    !entry.author.toLowerCase().endsWith("[bot]") &&
+    entry.headSha !== undefined &&
+    entry.requestRevision !== undefined &&
+    entry.body.includes(entry.scopeEffect.quote) &&
+    entry.sourceRevision === feedbackSourceRevision(entry)
+  );
+}
+
+/** The original verified revision remains the authority for a closed inline thread. */
+export function verifiedFeedbackScopeSource(
+  entry: FeedbackLedgerEntry,
+  history: readonly FeedbackLedgerEntry[] = [],
+) {
+  if (entry.kind === "inline-comment" && entry.isCurrent === false) return undefined;
+  if (entry.scopeEffect) return hasVerifiedScopeEffect(entry) ? entry : undefined;
+  if (entry.kind !== "inline-comment") return undefined;
+
+  for (let i = history.length - 1; i >= 0; i--) {
+    const prior = history[i]!;
+    if (prior.kind !== entry.kind || prior.id !== entry.id) continue;
+    // Do not look behind edits, changed provenance, or disappearance. A later
+    // return to the same text does not itself reauthorize an older revision.
+    if (
+      prior.isCurrent === false ||
+      prior.author !== entry.author ||
+      prior.body !== entry.body ||
+      prior.createdAt !== entry.createdAt ||
+      prior.path !== entry.path ||
+      prior.originalLine !== entry.originalLine ||
+      (prior.originalCommitSha ?? prior.commitSha) !==
+        (entry.originalCommitSha ?? entry.commitSha) ||
+      prior.threadId !== entry.threadId ||
+      prior.parentReviewId !== entry.parentReviewId ||
+      prior.parentCommentId !== entry.parentCommentId
+    )
+      return undefined;
+    if (hasVerifiedScopeEffect(prior)) return prior;
+    if (prior.scopeEffect) return undefined;
+  }
+  return undefined;
+}
 
 export function isOutstandingFeedback(entry: FeedbackLedgerEntry): boolean {
   return (

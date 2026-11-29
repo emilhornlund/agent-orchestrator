@@ -3261,7 +3261,8 @@ export class GitHubClient {
       const supersessionOnly =
         historical &&
         review.state !== "DISMISSED" &&
-        review.body?.includes(`${pullRequest.url}#pullrequestreview-`) === true;
+        (review.body?.includes(`${pullRequest.url}#pullrequestreview-`) === true ||
+          review.body?.includes(`${pullRequest.url}#discussion_r`) === true);
       return {
         id: review.id,
         commitSha: review.commitId,

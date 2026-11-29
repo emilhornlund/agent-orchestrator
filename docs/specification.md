@@ -570,7 +570,10 @@ Requested changes must be processed on the existing task branch and published to
 - Scope effects are tied to an exact quotation and verified human feedback revision. Independent
   review, nested review/validation/CI repair, and human verification share this context across
   restart. Explicit partial acceptance and withdrawal do not fabricate fulfillment evidence or
-  expand the operation's execution permissions.
+  expand the operation's execution permissions. Resolved or outdated inline feedback no longer
+  triggers work, but preserves verified scope when the original source and provenance still match.
+  Explicit same-author withdrawal or replacement may supersede linked inline scope without resolving
+  the thread or discarding actionable inline work.
 
 ### REQ-HR-003 — Preserve feedback arriving during execution
 
