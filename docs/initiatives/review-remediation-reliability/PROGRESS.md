@@ -1,13 +1,12 @@
 # Progress
 
-Status: All six phases implemented. Expanded Task 18 qualification is in progress on
+Status: All six phases implemented and expanded Task 18 qualification completed for
 [PR #281](https://github.com/emilhornlund/agent-orchestrator/pull/281).
 
 Branch: `fix/review-remediation-reliability`, prepared documentation baseline `045c9a2`.
 
-Next action: correct and retest the reproduced process reaping defect before dispatching a new
-qualification card. Keep the managed target at its configured `main`; use the existing isolated
-Podman candidate for live work.
+Next action: verify current checks and obtain normal human review on existing PR #281. Runtime fix
+`ac8ee5a` and the qualification-only fixture `37f50e6` are part of the follow-up.
 
 ## Task status
 
@@ -45,10 +44,11 @@ Podman candidate for live work.
 
 ## Blockers / interrupted operations
 
-The managed repository's configured local validation failed in the second disposable correction even
-though GitHub CI passed on the identical source tree. Retained runs show process launch failures;
-the isolated replay reproduced a buildup of unreaped children. See [EVIDENCE.md](EVIDENCE.md) for
-the diagnosis and its limits. The observed draft correctly retained the local result.
+The managed repository's configured validation failure on #280 exposed a resource leak in the
+worker. `ac8ee5a` fixes the reproduced PID accumulation, and the unchanged #280 source passed in the
+corrected Podman replay. No remaining blocker was observed in the expanded scope. The exact
+historical checkpoint of two assertion-only failures is not reconstructable from the retained
+output. See [EVIDENCE.md](EVIDENCE.md) and [ASSESSMENT.md](ASSESSMENT.md).
 
 ## Resume checkpoint
 
@@ -58,3 +58,10 @@ The test PR is closed unmerged, the card is archived after verified Backlog/slot
 isolated worker is stopped with its evidence volumes retained. No E2E mutation is outstanding.
 Preserve the test evidence; do not replay those qualification requests. Update existing initiative
 PR #281 after follow-up verification.
+
+Expanded follow-up: checklist [#282](https://github.com/emilhornlund/agent-orchestrator/pull/282)
+promoted on verified exact-head CI, and separate fixture
+[#283](https://github.com/emilhornlund/agent-orchestrator/pull/283) passed exact-head CI as a normal
+PR. Both closed unmerged, reconciled to Backlog, released their slots, and were archived. Detached
+candidate `9e3649f2f185` (image `c7f98abcc77e`, source `ac8ee5a`) was stopped with volumes retained.
+No further disposable mutation is outstanding.

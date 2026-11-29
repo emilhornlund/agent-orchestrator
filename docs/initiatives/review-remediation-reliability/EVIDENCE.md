@@ -18,9 +18,9 @@
   matched. The case passed alone (one pass, 43 skipped, 89 PID slots at peak and zero PID limit
   events). The full configured command also exited 0 in a fresh container, but accumulated 930
   zombie children (916 Git) under the validation namespace's Node PID 1 at one sample and reached at
-  least 1,606 of 2,048 PID slots. A process that exits under an intermediate parent is adopted by
-  the namespace init; the Node supervisor waits for its own payload but does not reap these adopted
-  children. This explains how local validation can lose Git dispatches even when the exact source
+  least 1,606 of 2,048 PID slots. When an intermediate parent exits, the namespace init adopts its
+  children. The Node supervisor waits for its own payload but does not reap these adoptees after
+  they exit. This explains how local validation can lose Git dispatches even when the exact source
   and individual test are sound. No production credentials, volumes or provider mutations were
   needed for the replay.
 
@@ -28,6 +28,87 @@
   by namespace PID 1 and exits. It failed on `a27e912` with the old supervisor. It passed with the
   new init alongside 66 existing tests for cancellation, payload status, writable isolation,
   restart, and containment across all command families. `yarn build` exited 0.
+- With the corrected supervisor and the same 2,048 PID limit, the exact detached #280 tree passed
+  `yarn build && yarn format:check && yarn validate` (3,321 tests, including all 44 lifecycle cases;
+  execution `676f8930-24fa-4ee3-a932-44688a27bd12`, 408,161 ms). Peak PID use was 174; no limit
+  events or accumulated zombies were observed. Summary:
+  `/tmp/opencode/review-reliability-280-podman-reaping-comparison.log`.
+- `LOCAL_ENGINE=podman yarn local up` exited 0 on `ac8ee5ad29176`; container `9e3649f2f185`, image
+  `c7f98abcc77e5f0dd5cf954d7f028d0957c8166ca23f9a5923d255ca88957e67`. Supervisor, dispatch, review,
+  recovery, manifest, lockfile and build config hashes matched the detached checkout. Startup
+  confirmed one project and the existing 15-second poll. The Klurigo service was unaffected.
+- Integrated product and tests `37f50e6a9798`: `yarn validate` and `yarn build` each exited 0 (3,374
+  tests across 204 files), log `/tmp/opencode/review-reliability-37f50e6-verified-gate.log`. The
+  added multi-finding fixture uses three source snapshots and two repairs for two material IDs; the
+  second repair receives only the outstanding ID, and reopening the store dispatches nothing. The
+  focused seven-file review and recovery replay passed 66 tests.
+
+## Expanded live qualification: checklist, 2026-11-29
+
+- [KDch6oGE](https://trello.com/c/KDch6oGE), card `6b0c5da1ad3c7f96d1413507`, attempt
+  `65be6fe2-522c-4af4-82d5-32fc2062af1b`, primary `ses_dd7b20aceffesJMuEhaVWT25Kb`. The worker at
+  `ac8ee5a` claimed at 17:15:22Z. Setup exited 0 (954 ms); planning and plan review took about 40 s;
+  implementation took 7m41s including its own check activity. The separately configured validation
+  passed in 414,618 ms (`fba01403-8213-4c54-8c23-c679b9fa006b`); coverage was unconfigured.
+  Independent review took 28 s and passed on the first pass with zero blockers, gaps, or review
+  repairs.
+- [PR #282](https://github.com/emilhornlund/agent-orchestrator/pull/282) opened normal at 17:33:00Z
+  on `d6a770d1fea433ac4885fcb13e55b328de26a45a`, reusing identical local quality evidence. It
+  changed only the requested Markdown file. The card entered Human Review after publication
+  verification.
+- Graceful `LOCAL_ENGINE=podman yarn local restart` during pending CI (17:35:29Z) reacquired owner
+  generation 2. The attempt, primary session, PR, and head remained identical. One create, one push,
+  two Trello moves, and one Trello comment kept one verified dispatch each. The normal PR did not
+  downgrade while CI was pending. The intent/readback is in the isolated checklist journal.
+- A distinct human reviewer submitted requested-changes review `6104001626` (two body asks), inline
+  `4732429965`, and conversation comment `7259822760`. The worker observed feedback at 17:36:33Z,
+  while the initial head's CI was still underway. GitHub recorded the bot converting the PR to draft
+  at 17:37:16Z; the disclosed reason was outstanding human requests. One remediation writer handled
+  the three provider items, producing changed source after 35 s. The initial head's
+  [Validate](https://github.com/emilhornlund/agent-orchestrator/actions/runs/46290221754/job/141431912771)
+  passed at 17:39:31Z during the correction. Its result could not qualify the next head.
+- Correction validation exited 0 in 375,492 ms (`19d494c6-0a7b-42c0-b34b-731d308804ab`). Review
+  passed with zero material findings, required gaps, or review repairs. The rendered prompt in
+  independent session `ses_dd7979588ffe5FHePsHbRIaxtz` contained separate cumulative and correction
+  comparisons, bound to original `1755cbea` and prior published `d6a770d1` respectively. The
+  retained comparison artifact is
+  `sha256:99410cc317fcf4c916f4ccc1a0707f79a601db0742e0883082078b572840a1fa`.
+- Pushed `95f9af4faf877f4114f6cd53546ac9f2d9fbc13b` at 17:45:59Z. The live diff and evidence verify
+  all four asks, including preservation of the other original bullet and the exact inline override.
+  One reply per provider item was verified (`7259958505`, `4732467772`, `7259960067`). The journal
+  has one PR creation and two distinct push receipts. Trello returned to Human Review at 17:46:12Z;
+  the corrected head stayed draft while its own CI was pending.
+- [Corrected-head Validate](https://github.com/emilhornlund/agent-orchestrator/actions/runs/46291425540/job/141435668177)
+  passed at 17:54:34Z. GitHub's timeline records bot `ready_for_review` at 17:55:14Z; the worker
+  independently recorded CI passed for `95f9af4` at 17:55:17Z. No human approval or manual ready
+  action was used. PR #282 closed unmerged at 17:55:35Z. Trello reached Backlog, terminal sync
+  `verified`, cleanup `removed`, and both slot fields empty before the card was archived and the
+  next owned case became Ready.
+
+## Expanded live qualification: reducer fixture, 2026-11-29
+
+- [hwIhJnIL](https://trello.com/c/hwIhJnIL), card `6b0c67396a80ace3fb62d154`, attempt
+  `1a87c319-69bd-4ac2-8699-b4436a634d64`, primary `ses_dd78c79b4ffeYwzZRd98NDIw2B`; separate task on
+  the same candidate and target base. Claimed at 17:56:24Z after #282's slot release and archive.
+  Setup exited 0 (888 ms), planning and plan review took 56 s, and implementation took 9m31s
+  including its own check activity.
+- The single disposable Vitest file implements a pure last-observation summary with unique IDs
+  sorted by default string order. Five tests cover empty input, duplicate IDs changing both ways,
+  default string ordering, preservation of input, and frozen values. Configured validation exited 0
+  in 381,105 ms (`52744225-6c2f-4db2-ba42-52318890c6bb`); coverage was skipped as unconfigured.
+  Independent review passed after 25 s with zero material blockers, required gaps, or repairs. The
+  preparation checkpoint reused matching local quality evidence.
+- [PR #283](https://github.com/emilhornlund/agent-orchestrator/pull/283) opened normal at 18:15:22Z
+  on `d5c5dc54eba8d7d607e2e29b55ac5ed72b37d4c3`. The local command ran the five new tests within its
+  199-file suite. The card moved to Human Review after verified publication. Exact-head
+  [Validate](https://github.com/emilhornlund/agent-orchestrator/actions/runs/46294184533/job/141444300524)
+  passed at 18:22:27Z; the PR remained normal. One push and one PR creation were each dispatched and
+  verified once. No feedback was submitted for this independent initial-publication case.
+- PR #283 closed unmerged at 18:23:23Z. The worker verified GitHub closure and Trello Backlog at
+  18:23:35Z, completed resource cleanup, and released the slot before archive. Ready, Working, and
+  Human Review returned zero cards; only initiative PR #281 remained open. The isolated worker
+  stopped via `LOCAL_ENGINE=podman yarn local down` (exit 0) with volumes retained. Klurigo worker
+  `139fd859d270` retained its previous start time and stayed running.
 
 ## Final candidate and deterministic gate, 2026-11-29
 
