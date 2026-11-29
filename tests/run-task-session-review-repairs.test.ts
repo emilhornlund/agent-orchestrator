@@ -1073,6 +1073,49 @@ describe("runTaskSessionReviewWithRepairs", () => {
     expect(repair).toHaveBeenCalledOnce();
   });
 
+  it("retains a required verification gap without consuming a repair writer across restart", async () => {
+    const f = fixture();
+    const repair = vi.fn();
+    const review = vi.fn(async () => ({
+      review: {
+        ...f.makeReview("pass"),
+        verdict: "fail" as const,
+        verificationGaps: [
+          {
+            id: "frozen-install",
+            summary: "Missing frozen install",
+            required: true,
+            command: "yarn install --frozen-lockfile",
+          },
+        ],
+      },
+      contentIdentity: f.identity,
+    }));
+    const run = () =>
+      runTaskSessionReviewWithRepairs({
+        store: f.store,
+        maxAttempts: 2,
+        projectId: "project",
+        cardId: "card",
+        operationKey: "operation",
+        expectedPrimarySessionId: "primary-session",
+        runReview: review,
+        repair,
+        rerunQuality: async () => {},
+        getCurrentContentIdentity: async () => f.identity,
+      });
+    await expect(run()).resolves.toMatchObject({
+      attempts: 0,
+      review: { verdict: "fail" },
+      record: {
+        reviewRepair: { stopReason: "verification-required", status: "exhausted" },
+      },
+    });
+    await run();
+    expect(repair).not.toHaveBeenCalled();
+    expect(review).toHaveBeenCalledOnce();
+  });
+
   it("independently adjudicates an evidence-backed dispute once without another source repair", async () => {
     const f = fixture();
     const review = vi.fn<Parameters<typeof runTaskSessionReviewWithRepairs>[0]["runReview"]>();

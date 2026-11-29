@@ -498,6 +498,8 @@ const reviewRepairSchema = z.strictObject({
   stopReason: z
     .enum([
       "attempt-limit",
+      "verification-required",
+      "blocked-prerequisite",
       "no-change",
       "finished-early",
       "validation-exhausted",
@@ -554,6 +556,10 @@ const reviewRepairSchema = z.strictObject({
           .strictObject({
             reviewedContentIdentity: taskSessionContentIdentity,
             scopeRevision: z.number().int().positive().safe().optional(),
+            prerequisiteIdentity: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/u)
+              .optional(),
             ...primaryDispositionShape,
           })
           .optional(),

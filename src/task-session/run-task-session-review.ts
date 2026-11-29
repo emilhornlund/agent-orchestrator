@@ -18,7 +18,10 @@ import {
   type BuildTaskSessionReviewPromptInput,
   type TaskSessionReviewDiff,
 } from "../opencode/build-task-session-review-prompt.js";
-import type { TaskSessionValidationResult } from "./run-task-session-validation.js";
+import {
+  hasLiveTaskSessionCheckEvidence,
+  type TaskSessionValidationResult,
+} from "./run-task-session-validation.js";
 import { TaskExecutionStore } from "./task-execution-store.js";
 import { loadOwnedTaskExecutionRecord } from "./task-execution-ownership.js";
 import { assertOwnedTaskWorktreePath } from "./run-task-session-implementation.js";
@@ -35,7 +38,10 @@ import type { TrelloCard } from "../trello/trello-client.js";
 import { getSessionLogPath } from "../logging/session-log.js";
 import type { TaskExecutionRecord } from "./task-execution-record.js";
 import { readTaskScope, taskScopeCriterion } from "./task-scope.js";
-import { describeReviewValidationEvidence } from "./review-validation-evidence.js";
+import {
+  describeReviewValidationEvidence,
+  reconcileObservedCheckGaps,
+} from "./review-validation-evidence.js";
 import {
   collectReviewComparison,
   renderCorrectionComparison,
@@ -454,7 +460,23 @@ export async function runTaskSessionReview(
 
   retainReviewedComparison(project.id, card.id, comparison);
   return {
-    review: withReviewRequirementText(review, requirements),
+    review: withReviewRequirementText(
+      reconcileObservedCheckGaps(
+        review,
+        [validation, coverage].filter(
+          (result): result is TaskSessionValidationResult =>
+            result !== null &&
+            hasLiveTaskSessionCheckEvidence(result, {
+              project,
+              cardId: card.id,
+              expectedBranch,
+              operationKey,
+              worktreePath,
+            }),
+        ),
+      ),
+      requirements,
+    ),
     runResult,
     contentIdentity,
     previousFindings: (previousFindings ?? []).map(

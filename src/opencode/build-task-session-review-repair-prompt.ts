@@ -57,6 +57,7 @@ export function buildTaskSessionReviewRepairPrompt(
       : JSON.stringify(input.approvedPlan, null, 2),
     "Latest independent review result and blocking findings:",
     JSON.stringify(input.review, null, 2),
+    "Only the supplied actionable findings and unsatisfied requirement assessments are source work. Verification gaps are context; do not modify source merely to make missing evidence appear available.",
     ...taskSessionRepositoryGuidance,
     `This is bounded review remediation attempt ${input.attempt} of ${input.maxAttempts}.`,
     "Before changing anything, inspect the relevant implementation and existing tests for the review findings.",

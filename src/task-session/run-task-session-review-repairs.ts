@@ -13,7 +13,10 @@ import { TaskExecutionStore } from "./task-execution-store.js";
 import { findPrimaryRecoveryError } from "./persist-primary-operation-recovery.js";
 import { extractOpenCodeTextOutput } from "../opencode/opencode-client.js";
 import { REVIEW_REPAIR_FINISHED_EARLY_MARKER } from "../opencode/build-task-session-review-repair-prompt.js";
-import { parsePrimaryReviewDispositionReport } from "./implementation-review-result.js";
+import {
+  implementationReviewResultSchema,
+  parsePrimaryReviewDispositionReport,
+} from "./implementation-review-result.js";
 import { TaskSessionReviewUnavailableError } from "./run-task-session-review.js";
 import { presentExternalDiagnostic } from "../security/bounded-diagnostic.js";
 
@@ -463,6 +466,53 @@ function updateFindingLedger(
   };
 }
 
+function prerequisiteIdentity(
+  finding: Pick<TrackedFinding, "basis">,
+  environment?: string,
+): string | undefined {
+  if (!finding.basis || !environment) return undefined;
+  const { anchor, evidence, prerequisite } = finding.basis;
+  return createHash("sha256")
+    .update(JSON.stringify([anchor, evidence, prerequisite ?? null, environment]))
+    .digest("hex");
+}
+
+export function routeReviewSourceWork(
+  review: ImplementationReviewResult,
+  findings: readonly TrackedFinding[],
+  environment?: string,
+) {
+  const actionable = review.blockingFindings.filter((finding) => {
+    if (finding.basis?.actionability === "blocked") return false;
+    const prior = findings.find((candidate) => candidate.id === finding.id)?.primaryDisposition;
+    const samePrerequisite =
+      prior?.prerequisiteIdentity !== undefined &&
+      prior.prerequisiteIdentity === prerequisiteIdentity(finding, environment);
+    return (
+      !prior ||
+      !(prior.status === "blocked" || prior.status === "verification-needed") ||
+      (prior.reviewedContentIdentity !== review.reviewedContentIdentity && !samePrerequisite) ||
+      prior.scopeRevision !== review.scopeRevision
+    );
+  });
+  const requirements = review.requirementAssessments.filter((assessment) => {
+    if (assessment.status !== "unsatisfied") return false;
+    const linked = review.blockingFindings.filter((finding) =>
+      finding.requirementIds?.includes(assessment.requirementId),
+    );
+    return linked.length === 0 || linked.some((finding) => actionable.includes(finding));
+  });
+  return {
+    actionable,
+    requirements,
+    reason:
+      review.verificationGaps?.some((gap) => gap.required) ||
+      review.requirementAssessments.some((assessment) => assessment.status === "unverified")
+        ? ("verification-required" as const)
+        : ("blocked-prerequisite" as const),
+  };
+}
+
 async function completePrimaryRepair(
   options: RunTaskSessionReviewRepairsOptions,
   review: ImplementationReviewResult,
@@ -525,12 +575,16 @@ async function completePrimaryRepair(
           (item) => item.findingId === finding.id,
         );
         return disposition === undefined
-          ? { ...finding, primaryDisposition: undefined }
+          ? finding
           : {
               ...finding,
               primaryDisposition: {
                 reviewedContentIdentity: review.reviewedContentIdentity,
                 scopeRevision: review.scopeRevision,
+                prerequisiteIdentity: prerequisiteIdentity(
+                  finding,
+                  latest.validationRepair?.evidence?.environmentIdentity,
+                ),
                 status: disposition.status,
                 rationale: disposition.rationale,
                 remainingWork: disposition.remainingWork,
@@ -826,7 +880,11 @@ export async function runTaskSessionReviewWithRepairs(
         throw new TaskSessionReviewRepairError(
           "Persisted review repair evidence is invalid; preserving the reservation",
         );
-      const retainedReview = stored.review as ImplementationReviewResult;
+      const workReview = stored.review as ImplementationReviewResult;
+      const retainedReview =
+        "originalReview" in stored
+          ? implementationReviewResultSchema.parse(stored.originalReview)
+          : workReview;
       updateRecord(options.store, record, {
         reviewRepair: {
           ...record.reviewRepair!,
@@ -837,7 +895,7 @@ export async function runTaskSessionReviewWithRepairs(
       let afterRepairIdentity: string;
       try {
         outcome = normalizeRepairOutcome(
-          await options.repair(retainedReview, active.pass, active.operationId, stored.prompt),
+          await options.repair(workReview, active.pass, active.operationId, stored.prompt),
         );
         afterRepairIdentity = await options.getCurrentContentIdentity();
       } catch (error) {
@@ -999,14 +1057,40 @@ export async function runTaskSessionReviewWithRepairs(
       return { ...trackedRound, attempts, record };
     }
 
+    const sourceWork = routeReviewSourceWork(
+      ledger.review,
+      ledger.findings,
+      record.validationRepair?.evidence?.environmentIdentity,
+    );
+    if (sourceWork.actionable.length === 0 && sourceWork.requirements.length === 0) {
+      record = updateRecord(options.store, record, {
+        reviewRepair: {
+          ...record.reviewRepair!,
+          status: "exhausted",
+          stopReason: sourceWork.reason,
+          finalReview: ledger.review,
+          findings: ledger.findings,
+        },
+      });
+      return { ...trackedRound, attempts, record };
+    }
+    const workReview: ImplementationReviewResult = {
+      ...ledger.review,
+      blockingFindings: sourceWork.actionable,
+      requirementAssessments: ledger.review.requirementAssessments.filter(
+        (assessment) =>
+          assessment.status === "satisfied" || sourceWork.requirements.includes(assessment),
+      ),
+    };
     const repairAttempt = attempts + 1;
     const operationId = `${options.operationKey}:review:${cycleId}:pass:${repairAttempt}`;
     const prompt =
-      (await options.buildRepairPrompt?.(ledger.review, repairAttempt)) ??
-      JSON.stringify({ review: ledger.review, attempt: repairAttempt });
+      (await options.buildRepairPrompt?.(workReview, repairAttempt)) ??
+      JSON.stringify({ review: workReview, attempt: repairAttempt });
     const promptArtifact = options.store.writePrimaryResultArtifact(`${operationId}:prompt`, {
       prompt,
-      review: ledger.review,
+      review: workReview,
+      originalReview: ledger.review,
     });
     updateRecord(options.store, record, {
       retryCounters: { ...record.retryCounters, review: repairAttempt },
@@ -1041,7 +1125,7 @@ export async function runTaskSessionReviewWithRepairs(
     let afterRepairIdentity: string;
     try {
       outcome = normalizeRepairOutcome(
-        await options.repair(ledger.review, repairAttempt, operationId, prompt),
+        await options.repair(workReview, repairAttempt, operationId, prompt),
       );
       failureCategory = "source-identity-check";
       afterRepairIdentity = await options.getCurrentContentIdentity();

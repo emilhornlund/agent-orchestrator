@@ -3,6 +3,7 @@ import {
   confirmsExactInvocation,
   describeReviewValidationEvidence,
   readPrimaryCheckReports,
+  reconcileObservedCheckGaps,
 } from "../src/task-session/review-validation-evidence.js";
 import type { TaskSessionValidationResult } from "../src/task-session/run-task-session-validation.js";
 
@@ -26,6 +27,32 @@ const expected = {
 };
 
 describe("verification provenance for independent review", () => {
+  it("settles an unlinked gap from an exact observation without accepting a different command", () => {
+    const review = {
+      version: 1 as const,
+      projectId: "project",
+      cardId: "card",
+      verdict: "fail" as const,
+      requirementAssessments: [],
+      blockingFindings: [],
+      reviewedContentIdentity: verified.contentIdentity,
+      verificationGaps: [
+        {
+          id: "install",
+          summary: "Missing install evidence",
+          required: true,
+          command: expected.command,
+        },
+      ],
+    };
+    expect(reconcileObservedCheckGaps(review, [verified])).toMatchObject({
+      verdict: "pass",
+      verificationGaps: [],
+    });
+    expect(reconcileObservedCheckGaps(review, [{ ...verified, command: "yarn install" }])).toBe(
+      review,
+    );
+  });
   it("keeps an aggregate success distinct from the exact frozen install and its inputs", () => {
     expect(confirmsExactInvocation(verified, expected)).toBe(true);
     expect(

@@ -258,6 +258,8 @@ export function repairSummary(
     "no-change": "stopped because the repair left the source unchanged",
     "finished-early": "stopped at the agent’s request before this workflow was upgraded",
     "review-unavailable": "a follow-up review could not be completed",
+    "verification-required": "required verification remains unavailable",
+    "blocked-prerequisite": "remaining material work is blocked on a prerequisite",
     "validation-exhausted": "local checks still failed",
     "prepared-check-failed": "checks failed on the prepared changes",
     passed: "checks passed",

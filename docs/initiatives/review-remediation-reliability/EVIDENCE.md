@@ -1,5 +1,12 @@
 # Verification evidence
 
+## Task 12, 2026-11-29
+
+The candidate based on `ae399c1` filters source work and retains the full verdict separately in the
+reserved prompt artifact. Focused repair, provenance and review tests cover no dispatch for a
+required evidence gap, restart without extra attempts, and exact verification without running
+arbitrary commands. Phase 3 full gate follows this commit.
+
 ## Task 11, 2026-11-29
 
 On `0b4babb` plus task 11 changes, 39 focused repair/routing/evidence tests and typecheck passed. A

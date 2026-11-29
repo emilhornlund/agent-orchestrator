@@ -482,6 +482,8 @@ counts.
 - An unchanged source repair can trigger at most one reserved independent dispute assessment for
   that episode, bound to the same source and scope. An interrupted or inconclusive assessment
   retains the negative evidence; unsupported writer assertions never clear it.
+- Source repair receives only actionable work. Required evidence gaps or unchanged blocked
+  prerequisites can end the cycle with an explicit stop reason and no additional writer dispatch.
 - Exhaustion leads toward publishing the available implementation, not to `Failed` solely because
   quality findings remain.
 - Logs distinguish a negative verdict from review execution or parsing failures, summarize
