@@ -1,5 +1,13 @@
 # Verification evidence
 
+## Task 08, 2026-11-29
+
+Phase 2 gate at `adbb457`: `yarn validate` and `yarn build` exit 0 (200 test files, 3357 tests).
+Full log: `/tmp/opencode/review-reliability-adbb457-phase-2-validate.log`. Real candidate `b793bcd`
+passed configured validation and the first scoped independent review on
+[o8K1Ys6P](https://trello.com/c/o8K1Ys6P); publication readback follows. Task 08 candidate passed 83
+focused parser, review, repair and publication-summary tests, typecheck and focused ESLint.
+
 ## Task 07, 2026-11-29
 
 Candidate based on `13c6ead`: 81 focused evidence, validation, repair and store tests passed, and

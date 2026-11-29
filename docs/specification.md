@@ -459,6 +459,9 @@ implementation proceeds to publication.
 - A correction review separately identifies the previous reviewed source or verified feedback
   parent. An unavailable dirty snapshot is not replaced with HEAD. A commit preserving source bytes
   does not create a source correction, and upstream changes are not inherently remediation changes.
+- An evidence gap is distinguishable from an unmet criterion or observed defect. A required gap
+  cannot yield a pass; optional advice cannot cause a failure. Typed material blockers identify
+  concrete source/contract evidence and impact, including any prerequisite preventing correction.
 
 ### REQ-VAL-003 — Separate bounded improvement attempts
 

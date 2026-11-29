@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { implementationReviewResultSchema } from "./implementation-review-result.js";
+import {
+  implementationReviewResultSchema,
+  materialFindingBasisSchema,
+} from "./implementation-review-result.js";
 import { OPERATION_RECOVERY_MAX_EXECUTIONS } from "./operation-recovery-policy.js";
 
 const taskExecutionPhases = [
@@ -525,6 +528,7 @@ const reviewRepairSchema = z.strictObject({
       z.strictObject({
         id: nonBlankIdentifier,
         kind: z.enum(["defect", "incomplete", "contract-violation"]),
+        basis: materialFindingBasisSchema.optional(),
         summary: z.string().min(1),
         detail: z.string().min(1),
         recommendation: z.string().min(1).optional(),

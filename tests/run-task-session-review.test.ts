@@ -427,7 +427,7 @@ describe("runTaskSessionReview", () => {
     expect(run?.prompt).toContain("new-test.ts");
     expect(run?.prompt).toContain('"content": "test\\n"');
     expect(run?.prompt).toContain("validation passed");
-    expect(run?.prompt).toContain("status (string enum 'satisfied' or 'unsatisfied')");
+    expect(run?.prompt).toContain("status ('satisfied', 'unsatisfied', or 'unverified')");
     expect(run?.prompt).toContain(
       "kind (string enum 'defect', 'incomplete', or 'contract-violation')",
     );
@@ -549,7 +549,7 @@ describe("runTaskSessionReview", () => {
       "Do not report unrelated refactoring opportunities, stylistic preferences without an applicable contract, optional enhancements beyond approved scope, unsupported hypothetical problems, or requests to redesign an otherwise correct implementation as blocking findings.",
     );
     expect(prompt).toContain("These may not cause a failed review.");
-    expect(prompt).toContain("exactly these fields: version (number, exactly 1)");
+    expect(prompt).toContain("verificationGaps, advice, and reviewedContentIdentity");
   });
 
   it("returns blocking omitted-requirement and serious-defect findings without publication", async () => {

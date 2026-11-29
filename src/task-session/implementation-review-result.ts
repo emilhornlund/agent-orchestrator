@@ -11,7 +11,7 @@ const contentIdentity = z.string().regex(/^(?:sha256:[0-9a-f]{64}|[0-9a-f]{40}|[
 
 const requirementAssessmentSchema = z.strictObject({
   requirementId: stableId,
-  status: z.enum(["satisfied", "unsatisfied"]),
+  status: z.enum(["satisfied", "unsatisfied", "unverified"]),
   details: nonEmptyText,
   evidence: z.array(nonEmptyText),
   // Attached from the stored plan by the orchestrator, never trusted from output.
@@ -29,6 +29,27 @@ const reviewLocationSchema = z.strictObject({
   line: z.number().int().positive().optional(),
 });
 
+export const materialFindingBasisSchema = z
+  .strictObject({
+    anchor: stableId,
+    evidence: nonEmptyText,
+    impact: nonEmptyText,
+    actionability: z.enum(["actionable", "blocked"]),
+    prerequisite: nonEmptyText.optional(),
+  })
+  .refine(
+    (basis) => basis.actionability === "actionable" || basis.prerequisite !== undefined,
+    "A blocked material finding requires a prerequisite",
+  );
+
+const verificationGapSchema = z.strictObject({
+  id: stableId,
+  summary: nonEmptyText,
+  required: z.boolean(),
+  requirementId: stableId.optional(),
+  command: nonEmptyText.optional(),
+});
+
 const blockingFindingSchema = z.strictObject({
   id: stableId.optional(),
   sourceContentIdentity: contentIdentity.optional(),
@@ -38,6 +59,7 @@ const blockingFindingSchema = z.strictObject({
   location: reviewLocationSchema.optional(),
   recommendation: nonEmptyText.optional(),
   requirementIds: z.array(stableId).optional(),
+  basis: materialFindingBasisSchema.optional(),
 });
 
 const previousFindingAssessmentSchema = z
@@ -65,12 +87,31 @@ export const implementationReviewResultSchema = z
     requirementAssessments: z.array(requirementAssessmentSchema),
     blockingFindings: z.array(blockingFindingSchema),
     previousFindingAssessments: z.array(previousFindingAssessmentSchema).optional(),
+    verificationGaps: z.array(verificationGapSchema).optional(),
+    advice: z.array(nonEmptyText).optional(),
     reviewedContentIdentity: contentIdentity,
     scopeRevision: z.number().int().positive().safe().optional(),
   })
   .superRefine((result, ctx) => {
     const assessmentIds = new Set<string>();
     let hasUnsatisfiedRequirement = false;
+    const gaps = result.verificationGaps ?? [];
+    const hasRequiredGap = gaps.some((gap) => gap.required);
+    if (new Set(gaps.map((gap) => gap.id)).size !== gaps.length)
+      ctx.addIssue({
+        code: "custom",
+        path: ["verificationGaps"],
+        message: "Duplicate verification gap",
+      });
+    if (
+      (result.verificationGaps !== undefined || result.advice !== undefined) &&
+      result.blockingFindings.some((finding) => finding.basis === undefined)
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["blockingFindings"],
+        message: "Material findings require a concrete anchor, evidence and impact",
+      });
 
     for (const [index, assessment] of result.requirementAssessments.entries()) {
       if (assessmentIds.has(assessment.requirementId)) {
@@ -94,11 +135,20 @@ export const implementationReviewResultSchema = z
       if (assessment.status === "unsatisfied") {
         hasUnsatisfiedRequirement = true;
       }
+      if (
+        assessment.status === "unverified" &&
+        !gaps.some((gap) => gap.required && gap.requirementId === assessment.requirementId)
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["requirementAssessments", index, "status"],
+          message: "An unverified mandatory criterion requires a corresponding evidence gap",
+        });
     }
 
     if (
       result.verdict === "pass" &&
-      (hasUnsatisfiedRequirement || result.blockingFindings.length > 0)
+      (hasUnsatisfiedRequirement || hasRequiredGap || result.blockingFindings.length > 0)
     ) {
       ctx.addIssue({
         code: "custom",
@@ -110,6 +160,7 @@ export const implementationReviewResultSchema = z
     if (
       result.verdict === "fail" &&
       !hasUnsatisfiedRequirement &&
+      !hasRequiredGap &&
       result.blockingFindings.length === 0
     ) {
       ctx.addIssue({
@@ -121,6 +172,13 @@ export const implementationReviewResultSchema = z
   });
 
 export type ImplementationReviewResult = z.infer<typeof implementationReviewResultSchema>;
+
+export function hasMaterialReviewFindings(review: ImplementationReviewResult): boolean {
+  return (
+    review.blockingFindings.length > 0 ||
+    review.requirementAssessments.some((assessment) => assessment.status === "unsatisfied")
+  );
+}
 
 export function withReviewRequirementText(
   review: ImplementationReviewResult,
@@ -301,6 +359,14 @@ export function parseImplementationReviewResult(
   }
 
   const expectedIds = new Set(expected.requirementIds);
+  if (
+    result.verificationGaps?.some(
+      (gap) => gap.requirementId !== undefined && !expectedIds.has(gap.requirementId),
+    )
+  )
+    throw new Error(
+      "Implementation review linked a verification gap outside the assessed requirements",
+    );
   if (
     expected.scopeRevision !== undefined &&
     result.blockingFindings.some((finding) =>

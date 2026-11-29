@@ -91,6 +91,8 @@ export function buildTaskSessionReviewPrompt(input: BuildTaskSessionReviewPrompt
     })),
     blockingFindings: [],
     previousFindingAssessments: [],
+    verificationGaps: [],
+    advice: [],
   };
   const failingExample = {
     ...identity,
@@ -110,9 +112,17 @@ export function buildTaskSessionReviewPrompt(input: BuildTaskSessionReviewPrompt
         summary: "A requested behavior is incomplete.",
         detail: `Defect: settings are not persisted after reload. Requirement: ${criteria[0]?.id ?? "the card"} requires persistence. Evidence: src/example.ts:12 stores the value only in component memory, so a reload loses it. Expected behavior: reload restores the saved setting.`,
         location: { filePath: "src/example.ts", line: 12 },
+        basis: {
+          anchor: "settings-persistence",
+          evidence: "State only lives in component memory.",
+          impact: "Reload discards settings.",
+          actionability: "actionable",
+        },
       },
     ],
     previousFindingAssessments: [],
+    verificationGaps: [],
+    advice: [],
   };
 
   return [
@@ -190,11 +200,12 @@ export function buildTaskSessionReviewPrompt(input: BuildTaskSessionReviewPrompt
     "For a subsequent review, perform three distinct assessments: (1) verify each previously reported blocking finding against the current source and classify it as resolved, unresolved, or superseded; (2) detect material regressions introduced by remediation, including defects not present in the previous finding list; and (3) independently reassess every approved requirement that remains in scope. Do not let successful remediation or resolution of prior findings reduce the full independent assessment.",
     "A blocking finding must be a material issue: an unsatisfied approved requirement, a demonstrable correctness defect, a violation of an applicable repository contract, or a regression introduced by this implementation. Serious demonstrable defects remain blocking even when not explicitly mentioned in the task. Explain evidence and impact; do not block on an issue that is not material.",
     "Do not report unrelated refactoring opportunities, stylistic preferences without an applicable contract, optional enhancements beyond approved scope, unsupported hypothetical problems, or requests to redesign an otherwise correct implementation as blocking findings. These may not cause a failed review.",
-    `Return exactly one JSON object and no markdown or surrounding text. The top-level object has exactly these fields: version (number, exactly 1), projectId (string, exactly the task identity above), cardId (string, exactly the task identity above), verdict (string enum 'pass' or 'fail'), requirementAssessments (array with one entry for each supplied ${criteriaLabel}; empty if none), blockingFindings (array), previousFindingAssessments (array), and reviewedContentIdentity (string, exactly the source identity above).${input.scope ? ` Include scopeRevision (number, exactly ${input.scope.revision}).` : ""}`,
-    `Each requirementAssessments item has exactly: requirementId (string, exact supplied ${criteriaLabel} ID), status (string enum 'satisfied' or 'unsatisfied'), details (non-empty string explaining the assessment), and evidence (array of non-empty strings). A 'satisfied' assessment must have at least one concrete evidence item. An 'unsatisfied' assessment may use an empty evidence array.`,
+    "Report gaps in verification separately as verificationGaps: [{id, summary, required, requirementId?, command?}], and optional suggestions as advice: [string]. If the implementation cannot be verified, use requirement status 'unverified' and link the exact criterion to a required gap. Do not call missing proof a source defect or require optional checks. Only established material defects belong in blockingFindings; with these typed outcomes include basis: {anchor, evidence, impact, actionability:'actionable'|'blocked', prerequisite?} on every blocker. The anchor is a stable ID for the concrete criterion/contract and affected source construct, independent of summary or line number. A blocked defect requires a precise prerequisite and remains material.",
+    `Return exactly one JSON object and no markdown or surrounding text. Fields: version (exactly 1), projectId, cardId, verdict ('pass' or 'fail'), requirementAssessments (one entry for each supplied ${criteriaLabel}; empty if none), blockingFindings, previousFindingAssessments, verificationGaps, advice, and reviewedContentIdentity (exact source identity supplied).${input.scope ? ` Include scopeRevision (number, exactly ${input.scope.revision}).` : ""}`,
+    `Each requirementAssessments item has exactly: requirementId (string, exact supplied ${criteriaLabel} ID), status ('satisfied', 'unsatisfied', or 'unverified'), details (non-empty explanation), and evidence (array of strings). A satisfied assessment requires concrete evidence; an unverified assessment requires a linked, required verification gap.`,
     `Each blockingFindings item has kind (string enum 'defect', 'incomplete', or 'contract-violation'), a short summary, and detail explaining the concrete evidence and impact. Include recommendation (a concise actionable correction) and location when available. If present, location has filePath (a repository-relative path with no '..' component) and optional line (positive integer). Include requirementIds (array of exact supplied ${criteriaLabel} IDs) when this finding explains an unmet requirement; use prose, not bare IDs, in the explanation. Use id only for a previously reported finding, with its exact ID. A previously resolved finding may be reopened only when there is new current-source evidence: include its exact prior ID, sourceContentIdentity equal to the reviewed source identity, a relevant location, and concrete new evidence in detail. Do not use other finding fields.`,
     "For every previously reported finding, include exactly one previousFindingAssessments item with findingId and status ('resolved', 'unresolved', or 'superseded'). Include a non-empty justification for every superseded finding. Any finding classified as unresolved must also appear in blockingFindings with its exact id, and the review verdict must be 'fail'. A resolved finding must not appear as blocking under its prior ID unless the blocking finding includes new current-source evidence as specified above. Assess independently from the remediation agent's claims. Use an empty array when no previous findings are provided. New defects and regressions belong in blockingFindings without a prior ID and must not be omitted because they are not in the previous list.",
-    "Use verdict 'pass' only when every requirement is satisfied and blockingFindings is empty. Use verdict 'fail' when any requirement is unsatisfied or there is any blocking finding. A valid 'fail' is a review verdict, not a format/parse error; report it with its complete assessments and findings for normal bounded remediation.",
+    "Use verdict 'pass' only when every requirement is satisfied, no required evidence is missing and blockingFindings is empty. Use 'fail' for established unmet scope, a material finding, or an outstanding required gap. A valid 'fail' is a review verdict, not a format/parse error. Preserve optional advice and optional evidence separately.",
     `Valid pass example:\n${JSON.stringify(passingExample, null, 2)}`,
     `Valid fail example:\n${JSON.stringify(failingExample, null, 2)}`,
     "A source location is optional when unknown; when supplied, use a repository-relative path and a positive line number if known. Reviews are read-only: assess provided quality evidence and inspect source, but do not run tests or other commands and do not modify files.",

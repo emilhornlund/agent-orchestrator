@@ -203,6 +203,9 @@ the final outcome.
 - Independent review distinguishes exact observed quality commands, supporting tool reports, and
   missing or stale evidence. A compound command result does not establish a separate invocation;
   reuse requires verified source or relevant input scope and execution environment.
+- Independent review distinguishes established material defects, missing required verification, and
+  optional advice. It records concrete impact and evidence for material blockers. Being unable to
+  repair a material defect does not make it immaterial.
 - Validation failures and independent AI review findings have separate configurable
   improvement-attempt limits. These steps provide information to the agent, which decides what
   feedback to act on. Relevant checks may be rerun to report the latest results.

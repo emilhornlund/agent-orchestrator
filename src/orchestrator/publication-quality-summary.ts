@@ -9,7 +9,10 @@ import type { ImplementationReviewResult } from "../task-session/implementation-
 import type { TaskExecutionRecord } from "../task-session/task-execution-record.js";
 import type { ProjectConfig } from "../config/config.js";
 import type { PrMaintenanceOperation } from "../task-session/pr-maintenance-operation.js";
-import { implementationReviewResultSchema } from "../task-session/implementation-review-result.js";
+import {
+  hasMaterialReviewFindings,
+  implementationReviewResultSchema,
+} from "../task-session/implementation-review-result.js";
 import { restorePersistedTaskSessionQualityEvidence } from "../task-session/run-task-session-validation.js";
 
 function line(value: string): string {
@@ -126,7 +129,7 @@ export function publicationQualityFacts(
       ? `Independent AI review: ${options.reviewSkipped ? "skipped" : "unavailable"}.`
       : input.review.reviewedContentIdentity !== input.currentContentIdentity
         ? "Independent AI review: outdated."
-        : `Independent AI review: ${input.review.verdict === "pass" ? "passed" : "failed; material concerns remain"}.`,
+        : `Independent AI review: ${input.review.verdict === "pass" ? "passed" : hasMaterialReviewFindings(input.review) ? "failed; material concerns remain" : "inconclusive; required verification is unavailable"}.`,
   ];
 }
 
@@ -213,8 +216,14 @@ export function reviewConcernFacts(
   return [
     outdated
       ? "Earlier review concerns (not verified against the current changes):"
-      : "Outstanding review findings:",
+      : visible.length > 0
+        ? "Outstanding review findings:"
+        : "Outstanding review evidence:",
     ...visible,
+    ...(review.verificationGaps ?? [])
+      .filter((gap) => gap.required)
+      .slice(0, 10)
+      .map((gap) => `Required verification gap: ${line(gap.summary)}`),
     ...(omitted > 0 ? [`${omitted} additional review concerns omitted for length.`] : []),
   ];
 }

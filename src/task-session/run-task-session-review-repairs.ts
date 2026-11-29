@@ -410,6 +410,7 @@ function updateFindingLedger(
       old.detail = finding.detail;
       old.location = finding.location;
       old.recommendation = finding.recommendation;
+      old.basis = finding.basis;
       old.requirementIds = finding.requirementIds;
       old.status = "unresolved";
       old.justification = undefined;
