@@ -507,8 +507,12 @@ async function completePrimaryRepair(
               ...finding,
               primaryDisposition: {
                 reviewedContentIdentity: review.reviewedContentIdentity,
+                scopeRevision: review.scopeRevision,
                 status: disposition.status,
                 rationale: disposition.rationale,
+                remainingWork: disposition.remainingWork,
+                prerequisite: disposition.prerequisite,
+                evidence: disposition.evidence,
               },
             };
       }),
@@ -525,6 +529,7 @@ async function completePrimaryRepair(
           outcome.dispositions?.requirementDispositions.map((disposition) => ({
             ...disposition,
             reviewedContentIdentity: review.reviewedContentIdentity,
+            scopeRevision: review.scopeRevision,
           })) ?? [],
         ),
     },

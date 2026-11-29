@@ -206,6 +206,8 @@ the final outcome.
 - Independent review distinguishes established material defects, missing required verification, and
   optional advice. It records concrete impact and evidence for material blockers. Being unable to
   repair a material defect does not make it immaterial.
+- Retain complete primary dispositions for each requested correction, including partial, blocked,
+  disputed, and verification-needed outcomes. A writer's claim does not establish resolution.
 - Validation failures and independent AI review findings have separate configurable
   improvement-attempt limits. These steps provide information to the agent, which decides what
   feedback to act on. Relevant checks may be rerun to report the latest results.

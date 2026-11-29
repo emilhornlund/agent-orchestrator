@@ -1,5 +1,19 @@
 # Verification evidence
 
+## Task 09, 2026-11-29
+
+The repair parser accepts a complete 30-item blocked/partial report and rejects omissions and
+duplicate IDs. The record carries the status, prerequisite, remaining work and scope/source
+identity. Bounded routing using these facts is task 12. Focused verification passed: 56 prompt,
+parser, and repair tests, `yarn typecheck`, and ESLint.
+
+Phase 2 actual initial publication:
+[#280](https://github.com/emilhornlund/agent-orchestrator/pull/280) was created **normal** on
+`e00267bf187f5ba9f94b55792ad362c8047434fe` at 14:24:49Z after real local validation and first review
+passed. Card [o8K1Ys6P](https://trello.com/c/o8K1Ys6P), attempt
+`14060612-dbdf-49b3-bf75-1a408932ff77`, primary session `ses_dd8581028ffe4qSUrTzYmLCvX3`, target
+base `1755cbea0476ad25a0af2cf7ec7a4be4a9c76a4f`, candidate worker `5ee0a9a37dec`.
+
 ## Task 08, 2026-11-29
 
 Phase 2 gate at `adbb457`: `yarn validate` and `yarn build` exit 0 (200 test files, 3357 tests).

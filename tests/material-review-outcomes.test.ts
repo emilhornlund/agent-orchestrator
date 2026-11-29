@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   hasMaterialReviewFindings,
   parseImplementationReviewResult,
+  parsePrimaryReviewDispositionReport,
 } from "../src/task-session/implementation-review-result.js";
 
 const expected = {
@@ -39,6 +40,42 @@ const response = {
 };
 
 describe("material implementation-review outcomes", () => {
+  it("retains a complete 30-item blocked report and rejects missing or duplicate outcomes", () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `finding-${i}`);
+    const report = {
+      version: 1,
+      requirementDispositions: [],
+      findingDispositions: ids.map((findingId, i) => ({
+        findingId,
+        status: i === 29 ? "partial" : "blocked",
+        rationale: "The repository needs an unavailable dependency",
+        ...(i === 29
+          ? { remainingWork: "One supported parameter shape remains" }
+          : { prerequisite: "Install the supported dependency" }),
+      })),
+    };
+    expect(parsePrimaryReviewDispositionReport(JSON.stringify(report), ids, [])).toEqual(report);
+    expect(
+      parsePrimaryReviewDispositionReport(
+        JSON.stringify({ ...report, findingDispositions: report.findingDispositions.slice(1) }),
+        ids,
+        [],
+      ),
+    ).toBeUndefined();
+    expect(
+      parsePrimaryReviewDispositionReport(
+        JSON.stringify({
+          ...report,
+          findingDispositions: [
+            ...report.findingDispositions.slice(1),
+            report.findingDispositions[1],
+          ],
+        }),
+        ids,
+        [],
+      ),
+    ).toBeUndefined();
+  });
   it("preserves unknown mandatory evidence without labelling it a source defect", () => {
     expect(hasMaterialReviewFindings(parseImplementationReviewResult(response, expected))).toBe(
       false,

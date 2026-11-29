@@ -475,6 +475,8 @@ counts.
   or stop request does not override a negative independent result or a failed local check.
 - If remediation produces no implementation changes, its cycle stops without repeatedly reviewing
   unchanged code.
+- Repair reports preserve per-item coverage, reasons, remaining work, and prerequisites. Partial,
+  blocked, and disputed states must not be promoted to resolution by a writer's assertion.
 - Exhaustion leads toward publishing the available implementation, not to `Failed` solely because
   quality findings remain.
 - Logs distinguish a negative verdict from review execution or parsing failures, summarize

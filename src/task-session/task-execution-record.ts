@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   implementationReviewResultSchema,
   materialFindingBasisSchema,
+  primaryDispositionShape,
 } from "./implementation-review-result.js";
 import { OPERATION_RECOVERY_MAX_EXECUTIONS } from "./operation-recovery-policy.js";
 
@@ -546,8 +547,8 @@ const reviewRepairSchema = z.strictObject({
         primaryDisposition: z
           .strictObject({
             reviewedContentIdentity: taskSessionContentIdentity,
-            status: z.enum(["addressed", "dismissed"]),
-            rationale: z.string().min(1).max(4_000),
+            scopeRevision: z.number().int().positive().safe().optional(),
+            ...primaryDispositionShape,
           })
           .optional(),
       }),
@@ -578,8 +579,8 @@ const reviewRepairSchema = z.strictObject({
       z.strictObject({
         requirementId: nonBlankIdentifier,
         reviewedContentIdentity: taskSessionContentIdentity,
-        status: z.enum(["addressed", "dismissed"]),
-        rationale: z.string().min(1).max(4_000),
+        scopeRevision: z.number().int().positive().safe().optional(),
+        ...primaryDispositionShape,
       }),
     )
     .superRefine((dispositions, ctx) => {

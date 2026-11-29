@@ -202,16 +202,30 @@ export function withReviewRequirementText(
   };
 }
 
+export const primaryDispositionShape = {
+  status: z.enum([
+    "addressed",
+    "dismissed",
+    "partial",
+    "unresolved",
+    "blocked",
+    "disputed",
+    "verification-needed",
+  ]),
+  rationale: nonEmptyText.max(4_000),
+  remainingWork: nonEmptyText.max(4_000).optional(),
+  prerequisite: nonEmptyText.max(4_000).optional(),
+  evidence: z.array(nonEmptyText.max(1_000)).max(12).optional(),
+};
+
 const primaryFindingDispositionSchema = z.strictObject({
   findingId: stableId,
-  status: z.enum(["addressed", "dismissed"]),
-  rationale: nonEmptyText.max(4_000),
+  ...primaryDispositionShape,
 });
 
 const primaryRequirementDispositionSchema = z.strictObject({
   requirementId: stableId,
-  status: z.enum(["addressed", "dismissed"]),
-  rationale: nonEmptyText.max(4_000),
+  ...primaryDispositionShape,
 });
 
 const primaryFindingDispositionReportSchema = z.strictObject({
