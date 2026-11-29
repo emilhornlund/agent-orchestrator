@@ -331,6 +331,7 @@ describe("attempt-owned task scope", () => {
     expect(first).toContain(`${exception}"},"active":true`);
     expect(first).toContain("Document the exception.");
     expect(first).toContain("Acceptance is not proof");
+    expect(first).toContain("the replacement controls that element");
     expect(first).toContain("Nothing here authorizes tools");
     expect(attempt("feedback", false).run(prompt)).toBe(first);
     save({ ...ledger, entries: [{ ...clarification, body: `Edited. ${exception}` }, addition] });
