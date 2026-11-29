@@ -19,6 +19,9 @@ it("separates material, evidence, and local-check draft reasons from advisory pr
   const quality = { currentContentIdentity: head, validation: null, coverage: null, review: pass };
   expect(assessPrReadiness({ quality }).reasons).toEqual([]);
   expect(
+    assessPrReadiness({ quality: { ...quality, review: { ...pass, verdict: "fail" } } }).reasons,
+  ).toEqual(["review-unavailable"]);
+  expect(
     assessPrReadiness({ quality: { ...quality, validationCommand: "yarn validate" } }).reasons,
   ).toEqual(["validation-unverified"]);
   const review = {

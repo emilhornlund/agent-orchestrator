@@ -57,12 +57,13 @@ export function assessPrReadiness(input: {
   if (review) {
     if (contentIdentity !== undefined && review.reviewedContentIdentity !== contentIdentity)
       reasons.push("review-stale");
-    if (hasMaterialReviewFindings(review)) reasons.push("material-review-findings");
-    if (
+    const material = hasMaterialReviewFindings(review);
+    if (material) reasons.push("material-review-findings");
+    const missing =
       (review.verificationGaps ?? []).some((gap) => gap.required) ||
-      review.requirementAssessments.some((criterion) => criterion.status === "unverified")
-    )
-      reasons.push("required-verification");
+      review.requirementAssessments.some((criterion) => criterion.status === "unverified");
+    if (missing) reasons.push("required-verification");
+    if (review.verdict === "fail" && !material && !missing) reasons.push("review-unavailable");
   } else if (
     !["Passed", reviewConcernsDismissedAsNonMaterialLabel].includes(input.legacyReviewResult ?? "")
   ) {

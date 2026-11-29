@@ -7,6 +7,11 @@ and ESLint. Prepared maintenance with unconfigured validation retains skipped lo
 passing overall evidence. It is still draft while awaiting current CI. Configured failures and
 unavailable review remain uncertain.
 
+Phase 5 gate on `da2736b` failed one conservative compatibility case: a retained negative label
+without a corresponding finding/gap must not qualify readiness. The focused exact-case
+initial-publication fixture and typed readiness tests passed after restoring review uncertainty for
+that contradictory input. Full phase gate rerun follows.
+
 ## Task 16, 2026-11-29
 
 Phase 4 gate on `4d9b537`: `yarn validate` exit 0 (202 files, 3366 tests) and build exit 0. Live
