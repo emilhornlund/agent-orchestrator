@@ -1,33 +1,34 @@
 # Progress
 
-Status: Phase 5; task 17 verified, phase gate next.
+Status: Phase 6; task 18 integrated and live qualification in progress.
 
 Branch: `fix/review-remediation-reliability`, prepared documentation baseline `045c9a2`.
 
-Next action: qualify Phase 5, then exercise final lifecycle and fix the observed scope conflict.
+Next action: finish Task 18 regressions, deploy the final isolated candidate, and recover the
+accepted feedback push for #280 without redispatch. Then collect final verification and cleanup.
 
 ## Task status
 
-| ID  | Task                                                                       | Status  | Implementation commit                                     | Evidence         |
-| --- | -------------------------------------------------------------------------- | ------- | --------------------------------------------------------- | ---------------- |
-| 01  | Introduce a shared authoritative task-scope contract                       | Done    | `3b0a9aa`                                                 | Task 01 evidence |
-| 02  | Separate advisory planning from mandatory acceptance criteria              | Done    | `ffb98c1`                                                 | Task 02 evidence |
-| 03  | Propagate verified human clarifications through every applicable stage     | Done    | `0dddddb`                                                 | Task 03 evidence |
-| 04  | Persist and expose the original task baseline                              | Done    | `16bb87e`                                                 | Task 04 evidence |
-| 05  | Supply cumulative task diffs to independent reviewers                      | Done    | `8cee4e2`                                                 | Task 05 evidence |
-| 06  | Supply correction-specific diffs alongside cumulative changes              | Done    | `13c6ead`                                                 | Task 06 evidence |
-| 07  | Expose source-bound validation and constituent-command evidence            | Done    | `b793bcd`                                                 | Task 07 evidence |
-| 08  | Introduce materiality-aware review outcomes                                | Done    | `663810e`                                                 | Task 08 evidence |
-| 09  | Support honest partial, blocked and disputed remediation dispositions      | Done    | `e799739`                                                 | Task 09 evidence |
-| 10  | Stabilize finding identity across review and correction cycles             | Done    | `0b4babb`                                                 | Task 10 evidence |
-| 11  | Introduce bounded evidence-based dispute reconciliation                    | Done    | `ae399c1`                                                 | Task 11 evidence |
-| 12  | Route verification-only concerns away from source remediation              | Done    | `8296a54`                                                 | Task 12 evidence |
-| 13  | Preserve complete GitHub feedback provenance                               | Done    | `7d84e32`                                                 | Task 13 evidence |
-| 14  | Track individual actionable requests within composite reviews              | Done    | `7dd5625`                                                 | Task 14 evidence |
-| 15  | Reconcile source-bound feedback verification across commit and publication | Done    | `5f9ebda`                                                 | Task 15 evidence |
-| 16  | Centralize explicit PR readiness and draft reasons                         | Done    | `463fa75`                                                 | Task 16 evidence |
-| 17  | Correct optional-check handling during PR maintenance                      | Done    | `fix(maintenance): treat unconfigured checks as optional` | Task 17 evidence |
-| 18  | Add comprehensive lifecycle regression coverage and qualify the initiative | Pending | —                                                         | —                |
+| ID  | Task                                                                       | Status      | Implementation commit | Evidence         |
+| --- | -------------------------------------------------------------------------- | ----------- | --------------------- | ---------------- |
+| 01  | Introduce a shared authoritative task-scope contract                       | Done        | `3b0a9aa`             | Task 01 evidence |
+| 02  | Separate advisory planning from mandatory acceptance criteria              | Done        | `ffb98c1`             | Task 02 evidence |
+| 03  | Propagate verified human clarifications through every applicable stage     | Done        | `0dddddb`             | Task 03 evidence |
+| 04  | Persist and expose the original task baseline                              | Done        | `16bb87e`             | Task 04 evidence |
+| 05  | Supply cumulative task diffs to independent reviewers                      | Done        | `8cee4e2`             | Task 05 evidence |
+| 06  | Supply correction-specific diffs alongside cumulative changes              | Done        | `13c6ead`             | Task 06 evidence |
+| 07  | Expose source-bound validation and constituent-command evidence            | Done        | `b793bcd`             | Task 07 evidence |
+| 08  | Introduce materiality-aware review outcomes                                | Done        | `663810e`             | Task 08 evidence |
+| 09  | Support honest partial, blocked and disputed remediation dispositions      | Done        | `e799739`             | Task 09 evidence |
+| 10  | Stabilize finding identity across review and correction cycles             | Done        | `0b4babb`             | Task 10 evidence |
+| 11  | Introduce bounded evidence-based dispute reconciliation                    | Done        | `ae399c1`             | Task 11 evidence |
+| 12  | Route verification-only concerns away from source remediation              | Done        | `8296a54`             | Task 12 evidence |
+| 13  | Preserve complete GitHub feedback provenance                               | Done        | `7d84e32`             | Task 13 evidence |
+| 14  | Track individual actionable requests within composite reviews              | Done        | `7dd5625`             | Task 14 evidence |
+| 15  | Reconcile source-bound feedback verification across commit and publication | Done        | `5f9ebda`             | Task 15 evidence |
+| 16  | Centralize explicit PR readiness and draft reasons                         | Done        | `463fa75`             | Task 16 evidence |
+| 17  | Correct optional-check handling during PR maintenance                      | Done        | `da2736b`             | Task 17 evidence |
+| 18  | Add comprehensive lifecycle regression coverage and qualify the initiative | In progress | —                     | Task 18 evidence |
 
 ## Phase gates
 
@@ -43,6 +44,13 @@ and readiness again before deploying an isolated candidate. No outstanding exter
 this initiative.
 
 ## Resume checkpoint
+
+Final live intent: #280 remains the only owned disposable PR. The first feedback round's trusted
+commit and completed push receipt identify `70502fef8d2ecd7afddc5774ef8220ce94492e3c`; GitHub reads
+back that head while the task record retains `e00267bf187f`. The worker is fenced on its original
+failed feedback publication with no active writer. Recheck stop/ownership before replacing only the
+isolated candidate. Do not modify its runtime files or replay the review. Resume readback through
+the candidate's recovery path and verify feedback replies after adoption.
 
 Phase 4 candidate intent (`5f9ebda`): recheck that #280 is the only owned idle test PR, then update
 the detached candidate and run `yarn local up` with the same isolated volumes. The existing

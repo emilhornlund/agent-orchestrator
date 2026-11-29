@@ -530,7 +530,7 @@ export async function publishCard({
         authorityForExistingPr,
       ).read(card.id)?.pullRequest
     : undefined;
-  const verifyExisting = async (expectedHeadSha?: string) => {
+  const verifyExisting = async (expectedHeadSha?: string, previousHeadForReadback?: string) => {
     if (expectedExistingPullRequestUrl)
       await verifyExistingPrOpen({
         project,
@@ -539,6 +539,8 @@ export async function publishCard({
         branch,
         pullRequestUrl: expectedExistingPullRequestUrl,
         ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
+        ...(previousHeadForReadback === undefined ? {} : { previousHeadForReadback }),
+        ...(signal === undefined ? {} : { signal }),
       });
   };
 
@@ -732,7 +734,7 @@ export async function publishCard({
       cardLog.event("Branch pushed");
     }
 
-    await verifyExisting(retainedPr ? publishedCommitSha : undefined);
+    await verifyExisting(retainedPr ? publishedCommitSha : undefined, retainedPr?.headSha);
     cardLog.info("Checking for existing pull request...");
 
     if (signal?.aborted) {

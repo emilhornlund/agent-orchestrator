@@ -1,4 +1,5 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ProjectConfig } from "../config/config.js";
 import type { GitClient } from "../git/git-client.js";
@@ -106,6 +107,9 @@ export async function inspectCommittedFeedbackPublication(options: {
   const resources = runTaskResources(run);
   const commitSha = readTrustedCommitState(project, card.id)?.commitSha;
   if (!commitSha || commitSha === parent) return null;
+  const externalHeadWaitKey = createHash("sha256")
+    .update(`external-pr-head:${card.id}`)
+    .digest("hex");
   const assertCheckpoint = () => {
     const current = authority.store.assertCurrentLease(authority.ownerGeneration);
     if (
@@ -114,8 +118,14 @@ export async function inspectCommittedFeedbackPublication(options: {
       otherTaskWriterIsActive(authority) ||
       readTerminalPrFence(authority) ||
       current.pendingOperations.some((op) => !["completed", "cancelled"].includes(op.status)) ||
-      (authority.read(ProjectRunAuthority.mutationBlocksKey(project.id), parseTaskMutationBlock)
-        ?.blockers.length ?? 0) > 0
+      authority
+        .read(ProjectRunAuthority.mutationBlocksKey(project.id), parseTaskMutationBlock)
+        ?.blockers.some(
+          (blocker) =>
+            blocker.key !== externalHeadWaitKey ||
+            blocker.diagnostic !==
+              "External PR head reconciliation awaits the existing mutation owner",
+        )
     )
       throw new Error("Committed feedback recovery has unresolved execution or mutation ownership");
   };
@@ -224,13 +234,36 @@ export async function inspectCommittedFeedbackPublication(options: {
     baseBranch: project.repository.defaultBranch,
   });
   const [owner, repository] = run.pinned.repository.toLowerCase().split("/");
+  const alreadyPublished =
+    remote === commitSha &&
+    run.pendingOperations.some((op) => {
+      const mutation = op.mutation;
+      if (
+        op.status !== "completed" ||
+        mutation?.intent.kind !== "git-push" ||
+        !mutation.observations.some(
+          (observation) =>
+            observation.outcome === "verified" && observation.resourceId === commitSha,
+        )
+      )
+        return false;
+      const intent = gitMutationRequestSchema.parse(
+        JSON.parse(authority.store.readArtifact(mutation.intent.payloadId).toString("utf8")),
+      );
+      return (
+        intent.route === "git-push" &&
+        intent.args.cwd === resources.path &&
+        intent.args.branch === resources.branch &&
+        intent.args.sha === commitSha
+      );
+    });
   if (
-    remote !== parent ||
+    (remote !== parent && !alreadyPublished) ||
     !pr ||
     pr.state !== "OPEN" ||
     pr.mergedAt !== null ||
     pr.url !== task.pullRequest?.url ||
-    pr.headRefOid !== parent ||
+    pr.headRefOid !== (alreadyPublished ? commitSha : parent) ||
     pr.headRefName !== resources.branch ||
     pr.baseRefName !== project.repository.defaultBranch ||
     pr.headRepositoryOwner?.login.toLowerCase() !== owner ||
@@ -244,6 +277,7 @@ export async function inspectCommittedFeedbackPublication(options: {
   return {
     commitSha,
     parent,
+    alreadyPublished,
     resources,
     pullRequestUrl: pr.url,
     operationId: feedback.operationId,

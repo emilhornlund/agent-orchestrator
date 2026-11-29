@@ -1,5 +1,17 @@
 # Verification evidence
 
+## Task 18, live regression follow-up (2026-11-29)
+
+Phase 5 passed `yarn validate` and `yarn build` on `d46d674` (203 files, 3369 tests). On live #280
+the first correction initially restored the old introductory sentence during review repair. The
+candidate verified the two body asks and the PR comment but left the inline request unresolved. The
+next review described an actual local verification gap and stopped without further source repairs
+(`verification-required`, 1/3 used). The journaled push of
+`70502fef8d2ecd7afddc5774ef8220ce94492e3c` was accepted at 15:24:16Z, but the immediately following
+PR identity check did not yet observe that head. The task remained owned in publication. Follow-up
+commits fix narrow scope precedence and the stale PR readback / exact accepted-push recovery; final
+live readback is pending.
+
 ## Task 17, 2026-11-29
 
 Candidate based on `463fa75`: readiness and real-Git maintenance tests passed (23), plus typecheck

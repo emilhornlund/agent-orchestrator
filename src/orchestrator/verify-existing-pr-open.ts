@@ -1,4 +1,5 @@
 import type { ProjectConfig } from "../config/config.js";
+import { setTimeout as delay } from "node:timers/promises";
 import type { GitHubClient } from "../github/github-client.js";
 import { ProjectRunAuthority } from "../task-session/project-run-authority.js";
 import { TaskExecutionStore } from "../task-session/task-execution-store.js";
@@ -18,6 +19,9 @@ export async function verifyExistingPrOpen(options: {
   branch: string;
   pullRequestUrl: string;
   expectedHeadSha?: string;
+  /** Bounded readback only after the independently recorded own push. */
+  previousHeadForReadback?: string;
+  signal?: AbortSignal;
 }): Promise<void> {
   const { project, github } = options;
   const authority = ProjectRunAuthority.current(project.id);
@@ -60,7 +64,6 @@ export async function verifyExistingPrOpen(options: {
   }
   const [owner, repository] = project.repository.github.split("/");
   if (
-    (options.expectedHeadSha !== undefined && pr.headRefOid !== options.expectedHeadSha) ||
     (pr.headRefName !== undefined && pr.headRefName !== options.branch) ||
     (pr.baseRefName !== undefined && pr.baseRefName !== project.repository.defaultBranch) ||
     (pr.headRepositoryOwner !== undefined &&
@@ -69,5 +72,17 @@ export async function verifyExistingPrOpen(options: {
       pr.headRepository?.name.toLowerCase() !== repository?.toLowerCase())
   )
     throw new Error("Existing PR repository or branch identity changed; preserve publication work");
+  if (options.expectedHeadSha !== undefined && pr.headRefOid !== options.expectedHeadSha) {
+    if (
+      options.previousHeadForReadback !== undefined &&
+      pr.headRefOid === options.previousHeadForReadback
+    ) {
+      await delay(500, undefined, options.signal ? { signal: options.signal } : {});
+      const strict = { ...options };
+      delete strict.previousHeadForReadback;
+      return verifyExistingPrOpen(strict);
+    }
+    throw new Error("Existing PR repository or branch identity changed; preserve publication work");
+  }
   assertNoTerminalPr(authority, true);
 }

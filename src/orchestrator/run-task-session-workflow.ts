@@ -2276,8 +2276,19 @@ async function runTaskSessionWorkflowAttempt(
     pendingTerminalMutation?.kind === "external-pr-head"
       ? pendingTerminalMutation.cardId
       : observedExternalCardId;
+  const headReadbackRun = ProjectRunAuthority.current(project.id)?.store.read();
+  const pendingOwnFeedback =
+    headReadbackRun && canonicalTask
+      ? getCommittedFeedbackPublicationCandidate(headReadbackRun, canonicalTask)
+      : null;
+  const keepOwningFeedback =
+    pendingOwnFeedback !== null &&
+    pendingTerminalMutation?.kind === "feedback" &&
+    pendingTerminalMutation.eventId === pendingOwnFeedback.feedback.operationId &&
+    pendingTerminalMutation.status === "failed";
   if (
     externalCardId &&
+    !keepOwningFeedback &&
     !observations.some((item) => item.state === "MERGED" || item.state === "CLOSED")
   ) {
     const card = humanReviewCards.find((item) => item.id === externalCardId);
@@ -3708,6 +3719,7 @@ async function runTaskSessionWorkflowAttempt(
     }
     if (committed) {
       const card = executionRecoveryCard;
+      mutationBlockStore.resolve(`external-pr-head:${card.id}`);
       taskStore.compareAndSwap(card.id, recoveryRecord.revision, {
         ...recoveryRecord,
         phase: "publication",
@@ -3737,6 +3749,7 @@ async function runTaskSessionWorkflowAttempt(
         signal,
         worktreePath: committed.resources.path,
         recoveredCommitSha: committed.commitSha,
+        recoveredAlreadyPublished: committed.alreadyPublished,
         observation: {
           state: "OPEN",
           cardId: card.id,

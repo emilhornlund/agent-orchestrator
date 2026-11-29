@@ -331,6 +331,9 @@ the final outcome.
 
 ## Restart and crash recovery
 
+- A completed feedback push with a delayed PR read retains the original feedback operation.
+  Reconcile the exact trusted commit against the original open PR and Git remote before continuing;
+  no replay of a verified push and no treatment as an unrelated external advance.
 - After a crash, shutdown, or container restart, the orchestrator must automatically resume
   interrupted work from its last verified state whenever safe.
 - Preserve worktrees, code changes, AI sessions, task ownership, and workflow progress; never

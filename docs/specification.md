@@ -768,6 +768,10 @@ or container restarts.
 - Recovery does not silently restart completed steps or duplicate commits, PRs, or Trello actions.
 - A project with an unresolved recovery issue does not prevent other healthy projects from running.
 
+- After a feedback push, retry a stale view of the immediately preceding PR head only within a fixed
+  bound. Recovery after an accepted push requires the verified push receipt and exact prepared
+  commit on both GitHub and the remote branch, under the original feedback owner.
+
 ### REQ-REC-002 — Recover primary AI session and context
 
 Interrupted implementation work must reuse its original OpenCode session when safe, or reconstruct

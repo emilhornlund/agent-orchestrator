@@ -114,6 +114,7 @@ export interface RunTaskSessionFeedbackCycleOptions {
   worktreePath: string;
   /** Supplied only by verified recovery of the original journaled commit. */
   recoveredCommitSha?: string;
+  recoveredAlreadyPublished?: boolean;
   attachmentContext?: CardAttachmentPromptContext;
   prepareAttachmentContext?: () => Promise<CardAttachmentPromptContext | undefined>;
   signal: AbortSignal;
@@ -490,7 +491,10 @@ export async function runTaskSessionFeedbackCycle(
       cardId: card.id,
       branch: lookup.headBranch,
       pullRequestUrl: observation.pullRequestUrl,
-      expectedHeadSha: observation.headSha,
+      expectedHeadSha:
+        options.recoveredAlreadyPublished && options.recoveredCommitSha !== undefined
+          ? options.recoveredCommitSha
+          : observation.headSha,
     });
     if (
       requestedChanges &&
