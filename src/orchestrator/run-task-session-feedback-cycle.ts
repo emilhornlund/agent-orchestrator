@@ -36,6 +36,7 @@ import { FeedbackLedgerStore } from "../task-session/feedback-ledger-store.js";
 import {
   canReplyToFeedback,
   isOutstandingFeedback,
+  type FeedbackLedger,
   type FeedbackLedgerEntry,
 } from "../task-session/feedback-ledger.js";
 import { verifyExistingPrOpen } from "./verify-existing-pr-open.js";
@@ -187,7 +188,7 @@ export function persistQualityEvidence(
 
 function toFeedbackEntries(
   observation: ObservedTaskSessionReviewCard,
-  previous: readonly FeedbackLedgerEntry[] = [],
+  previous: FeedbackLedger | null,
 ): FeedbackLedgerEntry[] {
   const entries: FeedbackLedgerEntry[] = [];
   const isHuman = (item: { author: string | null; authorIsBot?: boolean; body: string | null }) =>
@@ -196,32 +197,47 @@ function toFeedbackEntries(
     !item.author.toLowerCase().endsWith("[bot]") &&
     item.author.toLowerCase() !== observation.automationActor?.toLowerCase();
   for (const review of observation.requestedChanges?.feedback.reviews ?? []) {
-    const retained =
-      review.supersededBody === undefined
+    const historicalBody = review.supersededBody ?? (review.supersessionOnly ? review.body : null);
+    const last =
+      historicalBody === null
         ? undefined
-        : previous.find(
+        : previous?.entries.find(
             (entry) =>
               entry.kind === "review" &&
               entry.id === String(review.id) &&
-              entry.author === review.author &&
-              entry.isCurrent !== false &&
-              entry.body === review.supersededBody &&
-              entry.requests?.some((request) => request.status !== "verified-fixed"),
+              entry.author === review.author,
           );
-    if (retained) entries.push({ ...retained, headSha: observation.headSha });
-    if (isHuman(review) && review.body !== null && review.body.trim().length > 0) {
+    const prior =
+      last?.isCurrent === false
+        ? [...(previous?.history ?? [])]
+            .reverse()
+            .find(
+              (entry) =>
+                entry.kind === last.kind &&
+                entry.id === last.id &&
+                entry.author === last.author &&
+                entry.sourceRevision === last.sourceRevision &&
+                entry.isCurrent !== false,
+            )
+        : last;
+    // A superseding vote can retire the verdict without withdrawing its work.
+    // Keep the latest provider text; classification still validates explicit
+    // supersession and the ledger retains attempted/reply state by revision.
+    const retainRequest = prior?.actionability === "actionable" && isOutstandingFeedback(prior);
+    const body = retainRequest ? historicalBody : review.body;
+    if (isHuman(review) && body !== null && body.trim().length > 0) {
       entries.push({
         kind: "review",
         id: String(review.id),
         author: review.author,
         createdAt: review.submittedAt,
         updatedAt: null,
-        body: review.body,
+        body,
         ...(review.state === undefined ? {} : { reviewState: review.state }),
         ...(review.authorAssociation === undefined
           ? {}
           : { authorAssociation: review.authorAssociation }),
-        ...(review.supersessionOnly === true ? { supersessionOnly: true } : {}),
+        ...(review.supersessionOnly === true && !retainRequest ? { supersessionOnly: true } : {}),
         ...(review.commitSha === undefined ? {} : { commitSha: review.commitSha }),
         headSha: observation.headSha,
         actionability: "unclassified",
@@ -317,7 +333,7 @@ export async function refreshCurrentTaskFeedback(options: {
     const result = await classifyCurrentFeedback({
       ...options,
       pullRequestUrl: options.observation.pullRequestUrl,
-      incoming: toFeedbackEntries(options.observation, previous?.entries),
+      incoming: toFeedbackEntries(options.observation, previous),
       previous: previous?.entries ?? [],
       history: previous?.history ?? [],
       ...(checkpoint === undefined

@@ -550,7 +550,9 @@ context.
 - Reliably separable requests in a composite item keep stable source quotes and individual outcomes.
   Aggregate replies preserve partial fulfillment; withdrawn or deleted items are not replayed.
 - Edited comments are read in their latest form, and deleted or superseded comments are not treated
-  as active requests.
+  as active requests. A superseding vote alone does not discard a previously observed outstanding
+  request, whether single or composite, or reset its handling state. Explicit, verified withdrawal
+  or replacement remains effective.
 - Previously handled feedback remains traceable without automatically restarting completed work.
 - Standalone human PR comments and actionable inline discussions can trigger remediation, but
   orchestrator-authored replies/status updates and non-request discussion cannot. Incidental comment

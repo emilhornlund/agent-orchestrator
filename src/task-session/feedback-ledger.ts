@@ -246,7 +246,8 @@ export function isOutstandingFeedback(entry: FeedbackLedgerEntry): boolean {
     entry.isResolved !== true &&
     (entry.actionability === "unclassified" ||
       (entry.actionability === "actionable" &&
-        (entry.unresolvedReason !== undefined ||
+        (entry.requests?.some((request) => request.status !== "verified-fixed") ||
+          entry.unresolvedReason !== undefined ||
           entry.verificationEvidence.length === 0 ||
           !["verified", "published"].includes(entry.status))))
   );
