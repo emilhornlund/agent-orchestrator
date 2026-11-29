@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectConfig } from "../src/config/config.js";
@@ -769,6 +770,101 @@ describe("runTaskSessionReviewWithRepairs", () => {
     expect(op.repair).toHaveBeenCalledOnce();
     expect(op.rerunQuality).toHaveBeenCalledOnce();
     expect(result.record.reviewRepair?.status).toBe("passed");
+  });
+
+  it("resolves two material findings across partial repairs without replacing their IDs or replaying them", async () => {
+    const f = fixture();
+    const file = path.join(f.project.repository.path, "fixture.ts");
+    fs.writeFileSync(file, "export const keepLast = false;\nexport const sortIds = false;\n");
+    const source = () => fs.readFileSync(file, "utf8");
+    const identity = async () => `sha256:${createHash("sha256").update(source()).digest("hex")}`;
+    const issues = [
+      { anchor: "keepLast", impact: "A later result does not replace an earlier result." },
+      { anchor: "sortIds", impact: "The same IDs can be returned in a different order." },
+    ];
+    const stillDefective = (anchor: string) => source().includes(`const ${anchor} = false;`);
+    const repairInputs: string[][] = [];
+    const repairs = vi.fn(async (review: ImplementationReviewResult) => {
+      const finding = review.blockingFindings[0]!;
+      repairInputs.push(review.blockingFindings.map(({ id }) => id!));
+      const anchor = finding.basis!.anchor;
+      fs.writeFileSync(
+        file,
+        `\n${source().replace(`const ${anchor} = false;`, `const ${anchor} = true;`)}`,
+      );
+    });
+    const quality = vi.fn(async () => undefined);
+    const reviewCalls: string[] = [];
+    const options = {
+      projectId: "project",
+      cardId: "card",
+      operationKey: "operation",
+      expectedPrimarySessionId: "primary-session",
+      maxAttempts: 3,
+      runReview: async (
+        previous: readonly NonNullable<
+          NonNullable<TaskExecutionRecord["reviewRepair"]>["findings"]
+        >[number][],
+      ) => {
+        const contentIdentity = await identity();
+        reviewCalls.push(contentIdentity);
+        const remaining = issues.filter(({ anchor }) => stillDefective(anchor));
+        const review: ImplementationReviewResult = {
+          ...f.makeReview(remaining.length === 0 ? "pass" : "fail"),
+          reviewedContentIdentity: contentIdentity,
+          blockingFindings: remaining.map(({ anchor, impact }) => {
+            const id = previous.find(({ basis }) => basis?.anchor === anchor)?.id;
+            const line =
+              source()
+                .split("\n")
+                .findIndex((entry) => entry.includes(`const ${anchor} =`)) + 1;
+            return {
+              ...(id === undefined ? {} : { id }),
+              kind: "defect",
+              summary: previous.length === 0 ? `Missing ${anchor}` : `Still not applying ${anchor}`,
+              detail: impact,
+              location: { filePath: "fixture.ts", line },
+              basis: {
+                anchor,
+                actionability: "actionable",
+                impact,
+                evidence: `fixture.ts:${line}`,
+              },
+            };
+          }),
+          previousFindingAssessments: previous.map(({ id, basis }) => ({
+            findingId: id,
+            status: stillDefective(basis!.anchor) ? "unresolved" : "resolved",
+          })),
+        };
+        return { review, contentIdentity };
+      },
+      repair: repairs,
+      rerunQuality: quality,
+      getCurrentContentIdentity: identity,
+    };
+    const result = await runTaskSessionReviewWithRepairs({ ...options, store: f.store });
+    const found = result.record.reviewRepair?.findings ?? [];
+    const originalIds = found.map(({ id }) => id);
+    expect(found.map(({ basis, status }) => [basis?.anchor, status])).toEqual([
+      ["keepLast", "resolved"],
+      ["sortIds", "resolved"],
+    ]);
+    expect(new Set(originalIds).size).toBe(2);
+    expect(repairInputs).toEqual([originalIds, [originalIds[1]]]);
+    expect(quality).toHaveBeenCalledTimes(2);
+    expect(new Set(reviewCalls).size).toBe(3);
+    expect(result).toMatchObject({
+      attempts: 2,
+      review: { verdict: "pass", blockingFindings: [] },
+    });
+
+    const store = new TaskExecutionStore(path.join(root, "state"), f.project);
+    const resumed = await runTaskSessionReviewWithRepairs({ ...options, store });
+    expect(resumed.contentIdentity).toBe(result.contentIdentity);
+    expect(resumed.record.reviewRepair?.findings).toEqual(found);
+    expect(repairs).toHaveBeenCalledTimes(2);
+    expect(reviewCalls).toHaveLength(3);
   });
 
   it("keeps earlier findings traceable while recording newly discovered defects", async () => {
