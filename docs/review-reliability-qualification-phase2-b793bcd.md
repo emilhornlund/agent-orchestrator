@@ -1,6 +1,6 @@
 # Review reliability qualification
 
-This note is a disposable review workflow check.
+This disposable note exercises the review workflow.
 
 ## Evidence
 
