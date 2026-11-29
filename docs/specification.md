@@ -453,6 +453,9 @@ implementation proceeds to publication.
   where ancestry establishes it, against the incorporated target. This includes committed and
   current worktree changes. Missing or bounded evidence is disclosed rather than treated as a
   complete comparison or evidence of failure.
+- A correction review separately identifies the previous reviewed source or verified feedback
+  parent. An unavailable dirty snapshot is not replaced with HEAD. A commit preserving source bytes
+  does not create a source correction, and upstream changes are not inherently remediation changes.
 
 ### REQ-VAL-003 — Separate bounded improvement attempts
 

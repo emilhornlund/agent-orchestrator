@@ -207,7 +207,8 @@ the final outcome.
   design or verification method cannot itself make an otherwise correct solution fail.
 - Supply current cumulative task changes to independent review, including committed work. Where
   verified ancestry permits, distinguish inherited target changes from the task's changes. Report
-  incomplete comparisons honestly.
+  incomplete comparisons honestly. Provide a separate exact correction comparison when a verified
+  published parent or retained prior reviewed source is available.
 - Exhausting either limit must not prevent PR delivery.
 - Create a normal pull request when configured checks have demonstrably passed and no known material
   unresolved quality or human-review issues remain. Otherwise publish a draft pull request and

@@ -14,6 +14,7 @@ import { assertOwnedTaskWorktreePath } from "./run-task-session-implementation.j
 import { getTaskSessionSourceSnapshotIdentity } from "./source-snapshot.js";
 import {
   collectReviewComparison,
+  renderCorrectionComparison,
   renderReviewComparison,
   type ReviewComparisonGit,
 } from "./review-comparison.js";
@@ -27,6 +28,7 @@ export interface RunTaskSessionFeedbackVerificationOptions {
   card: TrelloCard;
   expectedBranch: string;
   expectedHeadSha: string;
+  feedbackParentSha?: string;
   worktreePath: string;
   approvedPlan?: TaskPlan;
   actionableFeedback: readonly FeedbackLedgerEntry[];
@@ -98,6 +100,14 @@ export async function runTaskSessionFeedbackVerification(
     worktree: options.worktreePath,
     contentIdentity: identity,
   });
+  const correction = await renderCorrectionComparison({
+    git: options.git,
+    worktree: options.worktreePath,
+    projectId: options.project.id,
+    cardId: options.card.id,
+    comparison,
+    ...(options.feedbackParentSha === undefined ? {} : { parentHead: options.feedbackParentSha }),
+  });
   const currentDiff =
     comparison.status === "available"
       ? `Cumulative and task-attributed changes:\n${renderReviewComparison(options.project.id, comparison)}`
@@ -114,7 +124,7 @@ export async function runTaskSessionFeedbackVerification(
     ...(options.approvedPlan === undefined ? {} : { approvedPlan: options.approvedPlan }),
     currentHeadSha: headSha,
     contentIdentity: identity,
-    currentDiff,
+    currentDiff: `${currentDiff}\nCorrection-specific comparison from the observed feedback parent:\n${correction}`,
     actionableFeedback: options.actionableFeedback,
     qualityEvidence: options.qualityEvidence,
   });

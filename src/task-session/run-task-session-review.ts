@@ -37,7 +37,9 @@ import type { TaskExecutionRecord } from "./task-execution-record.js";
 import { readTaskScope, taskScopeCriterion } from "./task-scope.js";
 import {
   collectReviewComparison,
+  renderCorrectionComparison,
   renderReviewComparison,
+  retainReviewedComparison,
   type ReviewComparisonGit,
 } from "./review-comparison.js";
 
@@ -291,6 +293,19 @@ export async function runTaskSessionReview(
     worktree: worktreePath,
     contentIdentity,
   });
+  const previousIdentity = previousFindings?.length
+    ? record.reviewRepair?.finalReview?.reviewedContentIdentity
+    : undefined;
+  const parentHead = feedbackContext?.headSha ?? record.pullRequest?.headSha;
+  const correctionComparison = await renderCorrectionComparison({
+    git,
+    projectId: project.id,
+    cardId: card.id,
+    worktree: worktreePath,
+    comparison,
+    ...(previousIdentity === undefined ? {} : { previousIdentity }),
+    ...(parentHead === undefined ? {} : { parentHead }),
+  });
   const diff =
     comparison.status === "available" ? undefined : await collectCurrentDiff(git, worktreePath);
   const prompt = buildTaskSessionReviewPrompt({
@@ -301,6 +316,7 @@ export async function runTaskSessionReview(
     contentIdentity,
     ...(diff === undefined ? {} : { diff }),
     comparison: renderReviewComparison(project.id, comparison),
+    correctionComparison,
     validation,
     coverage,
     ...(previousFindings === undefined ? {} : { previousFindings }),
@@ -423,6 +439,7 @@ export async function runTaskSessionReview(
     );
   }
 
+  retainReviewedComparison(project.id, card.id, comparison);
   return {
     review: withReviewRequirementText(review, requirements),
     runResult,

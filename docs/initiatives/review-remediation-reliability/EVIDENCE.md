@@ -1,5 +1,12 @@
 # Verification evidence
 
+## Task 06, 2026-11-29
+
+Candidate based on `8cee4e2`: 43 focused tests and `yarn typecheck` passed. The real Git fixture
+compares two dirty snapshots after reopening the store, rejects a missing exact prior snapshot,
+recognizes unchanged bytes across commit, retains a parent comparison with large evidence, and keeps
+cumulative, inherited and correction context separate.
+
 ## Task 05, 2026-11-29
 
 Candidate based on `16bb87e`: 43 focused scope, review, maintenance review and feedback verification

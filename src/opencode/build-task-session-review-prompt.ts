@@ -30,6 +30,7 @@ export interface BuildTaskSessionReviewPromptInput {
   approvedPlan?: TaskPlan;
   scope?: TaskScope;
   comparison?: string;
+  correctionComparison?: string;
   contentIdentity: string;
   diff?: TaskSessionReviewDiff;
   validation: TaskSessionValidationResult;
@@ -148,6 +149,12 @@ export function buildTaskSessionReviewPrompt(input: BuildTaskSessionReviewPrompt
           "Cumulative comparison against original task base, and task-attributed comparison after verified upstream changes:",
           input.comparison,
           "Task attribution uses verified incorporated target history. Do not substitute the unincorporated target tip. If attribution is unavailable, use cumulative evidence without assuming a path was excluded.",
+        ]),
+    ...(input.correctionComparison === undefined
+      ? []
+      : [
+          "Correction-specific comparison (separate from cumulative task changes):",
+          input.correctionComparison,
         ]),
     ...(input.diff === undefined
       ? []

@@ -5,6 +5,7 @@ import { getSessionLogPath } from "../logging/session-log.js";
 import { verifiedFeedbackScopeLines } from "../opencode/task-scope-prompt.js";
 import {
   collectReviewComparison,
+  renderCorrectionComparison,
   renderReviewComparison,
   type ReviewComparisonGit,
 } from "./review-comparison.js";
@@ -32,6 +33,7 @@ export interface RunPrMaintenanceReviewOptions {
   scopeRevision?: number;
   comparisonGit?: ReviewComparisonGit;
   incorporatedTarget?: string;
+  previousHead?: string;
   preparedHead: string;
   contentIdentity: string;
   validation: TaskSessionValidationResult;
@@ -80,6 +82,14 @@ export async function runPrMaintenanceReview(
       ? []
       : [
           `Cumulative and task-attributed comparison: ${renderReviewComparison(options.project.id, comparison)}`,
+          `Correction from previous published head: ${await renderCorrectionComparison({
+            git: options.comparisonGit!,
+            worktree: options.worktreePath,
+            projectId: options.project.id,
+            cardId: options.card.id,
+            comparison,
+            ...(options.previousHead === undefined ? {} : { parentHead: options.previousHead }),
+          })}`,
         ]),
     `Required assessment IDs: ${JSON.stringify(options.requirementIds)}`,
     `Orchestrator-owned validation and coverage results for this exact source snapshot: ${JSON.stringify({ validation: options.validation, coverage: options.coverage })}`,

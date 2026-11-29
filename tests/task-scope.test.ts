@@ -16,7 +16,9 @@ import type { RunRecord } from "../src/task-session/run-record.js";
 import { RunStore } from "../src/task-session/run-store.js";
 import {
   collectReviewComparison,
+  renderCorrectionComparison,
   renderReviewComparison,
+  retainReviewedComparison,
 } from "../src/task-session/review-comparison.js";
 import { getTaskSessionSourceSnapshotIdentity } from "../src/task-session/source-snapshot.js";
 import {
@@ -228,6 +230,42 @@ describe("attempt-owned task scope", () => {
     if (clean.status !== "available") throw new Error("Expected verified clean comparison");
     await expect(compare(clean.contentIdentity)).rejects.toThrow(
       /changed during review comparison/,
+    );
+    if (dirty.status !== "available") throw new Error("Expected verified dirty comparison");
+    resumed.run(() => retainReviewedComparison("project", card.id, dirty));
+    fs.writeFileSync(path.join(repo, "task"), "following repair");
+    const corrected = await compare();
+    const previous = attempt("original", false);
+    const correction = (
+      comparison: Awaited<ReturnType<typeof compare>>,
+      base: { previousIdentity?: string; parentHead?: string },
+    ) =>
+      previous.run(() =>
+        renderCorrectionComparison({
+          git,
+          worktree: repo,
+          projectId: "project",
+          cardId: card.id,
+          comparison,
+          ...base,
+        }),
+      );
+    const changed = await correction(corrected, { previousIdentity: dirty.contentIdentity });
+    expect(changed).toContain("unstaged edit");
+    expect(changed).toContain("following repair");
+    previous.run(() => retainReviewedComparison("project", card.id, corrected));
+    run("add", ".");
+    run("commit", "-m", "Correct existing work");
+    const committed = await compare();
+    if (corrected.status !== "available") throw new Error("Expected verified correction");
+    expect(await correction(committed, { previousIdentity: corrected.contentIdentity })).toContain(
+      '"entries":[]',
+    );
+    expect(await correction(committed, { parentHead: clean.candidateHead })).toContain(
+      '"status":"bounded"',
+    );
+    expect(await correction(committed, { previousIdentity: "wrong-snapshot" })).toContain(
+      "snapshot was not retained",
     );
   });
   it("keeps a narrow reviewed exception across restart without treating acceptance as proof", () => {

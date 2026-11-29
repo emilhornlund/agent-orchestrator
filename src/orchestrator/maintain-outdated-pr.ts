@@ -62,6 +62,7 @@ export interface MaintainOutdatedPrOptions {
     contentIdentity: string;
     preparedHead: string;
     baseHead: string;
+    previousHead: string;
     requirementIds: readonly string[];
     validation: TaskSessionValidationResult;
     coverage: TaskSessionValidationResult | null;
@@ -372,6 +373,7 @@ async function verifyQuality(
       contentIdentity,
       preparedHead,
       baseHead: operation.targetBaseHead,
+      previousHead: operation.expectedRemoteHead,
       requirementIds: options.requirementIds,
       validation,
       coverage,
